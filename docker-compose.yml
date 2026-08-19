@@ -1,0 +1,59 @@
+services:
+  asterisk:
+    image: andrius/asterisk:latest
+    container_name: asterisk
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./config/pjsip.conf:/etc/asterisk/pjsip.conf
+      - ./config/extensions.conf:/etc/asterisk/extensions.conf
+      - ./config/rtp.conf:/etc/asterisk/rtp.conf
+      - ./config/manager.conf:/etc/asterisk/manager.conf
+    command: [ "asterisk", "-f", "-vvv" ]
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: asterisk-web
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - PORT=3000
+      - PJSIP_CONF_PATH=/etc/asterisk/pjsip.conf
+      - ASTERISK_HOST=host.docker.internal
+      - ASTERISK_AMI_PORT=5038
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./config/pjsip.conf:/etc/asterisk/pjsip.conf
+    depends_on:
+      - asterisk
+    networks:
+      - pbx_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: asterisk-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    networks:
+      - pbx_net
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  pbx_net:
+    driver: bridge

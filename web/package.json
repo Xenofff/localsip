@@ -1,0 +1,16 @@
+{
+  "name": "asterisk-pjsip-admin",
+  "version": "1.0.0",
+  "description": "Simple and modern Web Admin Panel for Asterisk PJSIP subscribers",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cookie-session": "^2.1.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}
