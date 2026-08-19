@@ -17,7 +17,7 @@ const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'AdminPBX2026!';
 const JWT_SECRET = process.env.JWT_SECRET || process.env.SESSION_SECRET || 'pbx_session_secret_key_92834_asterisk';
 
-const ASTERISK_HOST = process.env.ASTERISK_HOST || 'asterisk';
+const ASTERISK_HOST = process.env.ASTERISK_HOST || '127.0.0.1';
 const ASTERISK_AMI_PORT = parseInt(process.env.ASTERISK_AMI_PORT || '5038', 10);
 const ASTERISK_AMI_USER = process.env.ASTERISK_AMI_USER || 'admin';
 const ASTERISK_AMI_SECRET = process.env.ASTERISK_AMI_SECRET || 'pbx_ami_secret_2026_gidcam';
@@ -36,6 +36,7 @@ const candidatePaths = [
 const PJSIP_CONF_PATH = candidatePaths.find(p => p && fs.existsSync(p)) || path.resolve(__dirname, '../config/pjsip.conf');
 
 console.log(`[PBX-Admin] Using PJSIP config file: ${PJSIP_CONF_PATH}`);
+console.log(`[PBX-Admin] Target Asterisk AMI: ${ASTERISK_HOST}:${ASTERISK_AMI_PORT}`);
 
 // ==========================================
 // Asterisk AMI Client
@@ -46,10 +47,6 @@ class AsteriskAMI {
     this.port = port;
     this.username = username;
     this.secret = secret;
-    this.connected = false;
-    this.socket = null;
-    this.buffer = '';
-    this.responseHandlers = [];
   }
 
   async sendCommand(command) {
@@ -62,7 +59,7 @@ class AsteriskAMI {
 
       const timeout = setTimeout(() => {
         socket.destroy();
-        reject(new Error('AMI connection timed out (5s)'));
+        reject(new Error(`AMI connection to ${this.host}:${this.port} timed out (5s)`));
       }, 5000);
 
       socket.connect(this.port, this.host, () => {
@@ -93,7 +90,7 @@ class AsteriskAMI {
         if (!loggedIn && buffer.includes('Response: Error')) {
           clearTimeout(timeout);
           socket.destroy();
-          return reject(new Error('AMI Authentication failed'));
+          return reject(new Error('AMI Authentication failed (check secret in manager.conf)'));
         }
 
         // Read command output
@@ -118,7 +115,7 @@ class AsteriskAMI {
         if (commandSent && commandOutput) {
           resolve(commandOutput);
         } else if (!commandSent) {
-          reject(new Error('Connection closed before command completed'));
+          reject(new Error(`Connection closed by Asterisk (${this.host}:${this.port})`));
         }
       });
     });
@@ -126,6 +123,7 @@ class AsteriskAMI {
 
   async reloadPJSIP() {
     try {
+      console.log(`[AMI] Sending "pjsip reload" to ${this.host}:${this.port}...`);
       const res = await this.sendCommand('pjsip reload');
       console.log('[AMI] pjsip reload output:\n', res);
       return { success: true, message: res };
@@ -138,9 +136,10 @@ class AsteriskAMI {
   async getEndpointsStatus() {
     try {
       const res = await this.sendCommand('pjsip show endpoints');
-      return this.parseEndpointsOutput(res);
+      const parsed = this.parseEndpointsOutput(res);
+      return parsed;
     } catch (err) {
-      // Return empty status map if AMI is not reachable
+      console.warn(`[AMI] Could not query endpoints status from ${this.host}:${this.port}:`, err.message);
       return {};
     }
   }
@@ -153,39 +152,66 @@ class AsteriskAMI {
     let currentEndpoint = null;
 
     for (const line of lines) {
-      // Match endpoint line: " Endpoint:  <Endpoint/CID...................>  <State.....>  <Channels.>"
-      // e.g. " Endpoint:  1001/1001                             Not in use    0 of inf"
-      const epMatch = line.match(/Endpoint:\s+([^\s/]+)(?:\/([^\s]+))?\s+([A-Za-z0-9\s]+?)(?:\s+\d+\s+of\s+inf)?$/i);
-      if (epMatch) {
-        currentEndpoint = epMatch[1].trim();
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+
+      // Check Endpoint header line
+      // e.g. "Endpoint:  1001/1001                             Not in use    0 of inf"
+      // or   "Endpoint:  1002                                  Unavailable   0 of inf"
+      if (trimmed.startsWith('Endpoint:')) {
+        const parts = trimmed.substring(9).trim().split(/\s+/);
+        const epRaw = parts[0] || '';
+        const epName = epRaw.split('/')[0].trim();
+        const state = parts.slice(1).join(' ').replace(/\s+\d+\s+of\s+(inf|\d+).*$/i, '').trim();
+
+        currentEndpoint = epName;
+        const isOnlineState = state && 
+          state.toLowerCase() !== 'unavailable' && 
+          state.toLowerCase() !== 'unknown' &&
+          state.toLowerCase() !== 'offline';
+
         statuses[currentEndpoint] = {
-          online: false,
-          state: epMatch[3] ? epMatch[3].trim() : 'Unknown',
+          state: state || 'Unknown',
+          online: isOnlineState,
           contacts: []
         };
+        continue;
       }
 
-      // Match contact line: " Contact:  <Aor/ContactUri....................> <Hash....> <RTT(ms)...>"
-      // e.g. " Contact:  1001/sip:1001@192.168.1.50:5060       abcdef    12.345"
-      // or " Contact:  1001/sip:1001@192.168.1.50:5060       Avail     12.345"
-      const contactMatch = line.match(/Contact:\s+([^\s/]+)\/([^\s]+)\s+([^\s]+)(?:\s+([0-9.]+))?/i);
-      if (contactMatch) {
-        const ep = contactMatch[1].trim();
-        const contactUri = contactMatch[2].trim();
-        const statusStr = contactMatch[3].trim();
-        const rtt = contactMatch[4] ? `${contactMatch[4]} ms` : null;
+      // Check Contact line
+      // e.g. "Contact:  1001/sip:1001@192.168.1.50:5060          39c636f3eb NonQual         nan"
+      // or   "Contact:  1002/sip:1002@2.26.124.211:51843         91a82c44ef Avail        14.231"
+      if (trimmed.startsWith('Contact:')) {
+        const parts = trimmed.substring(8).trim().split(/\s+/);
+        const aorAndUri = parts[0] || '';
+        const slashIdx = aorAndUri.indexOf('/');
+        const ep = slashIdx !== -1 ? aorAndUri.slice(0, slashIdx).trim() : currentEndpoint;
+        const contactUri = slashIdx !== -1 ? aorAndUri.slice(slashIdx + 1).trim() : aorAndUri;
 
-        if (!statuses[ep]) {
-          statuses[ep] = { online: false, state: 'Unknown', contacts: [] };
+        // parts[1] is the hash (e.g. 39c636f3eb)
+        // parts[2] is the status (Avail, NonQual, Unavail, Reachable)
+        // parts[3] is the RTT (e.g. 14.231 or nan)
+        const statusStr = parts[2] || parts[1] || '';
+        const rttVal = parts[3];
+        const rtt = (rttVal && rttVal.toLowerCase() !== 'nan') ? `${rttVal} ms` : null;
+
+        const isAvail = statusStr.toLowerCase() === 'avail' ||
+                        statusStr.toLowerCase() === 'reachable' ||
+                        statusStr.toLowerCase() === 'nonqual';
+
+        if (ep) {
+          if (!statuses[ep]) {
+            statuses[ep] = { state: 'Unknown', online: false, contacts: [] };
+          }
+          if (isAvail) {
+            statuses[ep].online = true;
+          }
+          statuses[ep].contacts.push({
+            uri: contactUri,
+            status: statusStr || 'Registered',
+            rtt: rtt
+          });
         }
-
-        const isAvail = statusStr.toLowerCase() === 'avail' || statusStr.toLowerCase() === 'reachable' || (rtt && !statusStr.toLowerCase().includes('unavail'));
-        statuses[ep].online = isAvail;
-        statuses[ep].contacts.push({
-          uri: contactUri,
-          status: statusStr,
-          rtt: rtt
-        });
       }
     }
 
@@ -219,7 +245,6 @@ class PJSIPConfigManager {
     let isHeader = true;
     let isTg2sip = false;
 
-    // Sections map
     const sections = [];
     let currentSection = null;
     let currentComments = [];
@@ -296,11 +321,9 @@ class PJSIPConfigManager {
       }
     }
 
-    // Now group sections into subscribers
-    // An endpoint [ext] references auth [ext-auth] or [cisco-auth] and aor [ext]
     const subscribers = [];
 
-    // Add immutable tg2sip info for display
+    // Protected tg2sip
     subscribers.push({
       id: 'tg2sip',
       extension: 'tg2sip',
@@ -314,7 +337,6 @@ class PJSIPConfigManager {
       description: 'Системный абонент для интеграции с Telegram. Защищен от изменений.'
     });
 
-    // Find all endpoint sections
     const endpointSections = sections.filter(s => s.properties.type === 'endpoint');
 
     for (const ep of endpointSections) {
@@ -322,9 +344,7 @@ class PJSIPConfigManager {
       const authRef = ep.properties.auth || `${ext}-auth`;
       const aorRef = ep.properties.aors || ext;
 
-      // Find auth section
       const authSection = sections.find(s => s.name === authRef && s.properties.type === 'auth');
-      // Find aor section
       const aorSection = sections.find(s => s.name === aorRef && s.properties.type === 'aor');
 
       const password = authSection ? (authSection.properties.password || '') : '';
@@ -336,7 +356,6 @@ class PJSIPConfigManager {
         ? parseInt(aorSection.properties.max_contacts, 10) 
         : 1;
 
-      // Find comment name
       let name = '';
       if (ep.comments && ep.comments.length > 0) {
         name = ep.comments.find(c => !c.startsWith('=')) || '';
@@ -385,13 +404,13 @@ user_agent=Asterisk-tg2sip
 [transport-udp]
 type=transport
 protocol=udp
-bind=0.0.0.0:5060
+bind=0.0.0.0:${SIP_PORT}
 
 ; Публичный IP VPS
 external_signaling_address=${SIP_HOST}
 external_media_address=${SIP_HOST}
 external_signaling_port = ${SIP_PORT}
-local_net=172.19.0.0/16`;
+local_net=127.0.0.1/32`;
     }
 
     let tg2sipBlock = current.tg2sipRaw;
@@ -409,7 +428,7 @@ realm=*
 
 [tg2sip]
 type=aor
-contact=sip:172.19.0.1:5062
+contact=sip:127.0.0.1:5062
 max_contacts=1
 remove_existing=yes
 qualify_frequency=30
@@ -439,7 +458,6 @@ rtp_timeout_hold=60`;
     outputParts.push(header);
     outputParts.push('\n');
 
-    // Add user subscribers
     const customSubs = updatedSubscribers.filter(s => s.id !== 'tg2sip' && s.extension !== 'tg2sip');
 
     for (const sub of customSubs) {
@@ -492,13 +510,11 @@ rtp_timeout_hold=${rtpTimeoutHold}
       outputParts.push(subBlock);
     }
 
-    // Append tg2sip at the end
     outputParts.push(tg2sipBlock);
     outputParts.push('\n');
 
     const finalContent = outputParts.join('\n');
 
-    // Create backup
     try {
       if (fs.existsSync(this.filePath)) {
         fs.copyFileSync(this.filePath, `${this.filePath}.bak`);
@@ -507,7 +523,6 @@ rtp_timeout_hold=${rtpTimeoutHold}
       console.warn('[PJSIPConfigManager] Backup failed:', err.message);
     }
 
-    // Write file atomically
     const tmpPath = `${this.filePath}.tmp`;
     fs.writeFileSync(tmpPath, finalContent, 'utf8');
     fs.renameSync(tmpPath, this.filePath);
@@ -529,15 +544,13 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieSession({
   name: 'pbx_session',
   secret: JWT_SECRET,
-  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+  maxAge: 7 * 24 * 60 * 60 * 1000,
   httpOnly: true,
   sameSite: 'lax'
 }));
 
-// Serve static frontend files
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Auth Middleware
 function requireAuth(req, res, next) {
   let token = req.session?.token;
   if (!token && req.headers.authorization) {
@@ -620,7 +633,7 @@ app.get('/api/subscribers', requireAuth, async (req, res) => {
     try {
       statuses = await ami.getEndpointsStatus();
     } catch (e) {
-      console.warn('Could not query AMI status:', e.message);
+      console.warn('[API] Could not query AMI status:', e.message);
     }
 
     const result = parsed.subscribers.map(sub => {
@@ -789,7 +802,6 @@ app.post('/api/reload', requireAuth, async (req, res) => {
   }
 });
 
-// Fallback to index.html for SPA routing
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
