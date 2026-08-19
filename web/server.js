@@ -536,15 +536,14 @@ rtp_timeout_hold=${rtpTimeoutHold}
 
     try {
       if (fs.existsSync(this.filePath)) {
-        fs.copyFileSync(this.filePath, `${this.filePath}.bak`);
+        fs.writeFileSync(`${this.filePath}.bak`, fs.readFileSync(this.filePath, 'utf8'), 'utf8');
       }
     } catch (err) {
       console.warn('[PJSIPConfigManager] Backup failed:', err.message);
     }
 
-    const tmpPath = `${this.filePath}.tmp`;
-    fs.writeFileSync(tmpPath, finalContent, 'utf8');
-    fs.renameSync(tmpPath, this.filePath);
+    // Direct write (required for Docker single-file bind mounts)
+    fs.writeFileSync(this.filePath, finalContent, 'utf8');
     console.log(`[PJSIPConfigManager] Saved ${customSubs.length} subscribers to ${this.filePath}`);
 
     return true;
