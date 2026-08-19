@@ -54,69 +54,79 @@ class AsteriskAMI {
       const socket = new net.Socket();
       let buffer = '';
       let loggedIn = false;
-      let commandOutput = '';
       let commandSent = false;
+      let isResolved = false;
+
+      const finish = (result, isError = false) => {
+        if (isResolved) return;
+        isResolved = true;
+        clearTimeout(timeout);
+        try { socket.write(`Action: Logoff\r\n\r\n`); } catch (_) {}
+        socket.destroy();
+        if (isError) {
+          reject(result instanceof Error ? result : new Error(result));
+        } else {
+          resolve(result);
+        }
+      };
 
       const timeout = setTimeout(() => {
-        socket.destroy();
-        reject(new Error(`AMI connection to ${this.host}:${this.port} timed out (5s)`));
+        finish(`AMI command "${command}" timed out after 5s`, true);
       }, 5000);
 
       socket.connect(this.port, this.host, () => {
-        // Connected, wait for Asterisk banner
+        // Connected to AMI
       });
 
       socket.on('data', (data) => {
         buffer += data.toString('utf8');
 
-        // Check if banner received and not yet logged in
+        // 1. Check for initial banner
         if (!loggedIn && buffer.includes('Asterisk Call Manager')) {
           buffer = '';
-          const loginMsg = `Action: Login\r\nUsername: ${this.username}\r\nSecret: ${this.secret}\r\n\r\n`;
+          const loginMsg = `Action: Login\r\nUsername: ${this.username}\r\nSecret: ${this.secret}\r\nEvents: off\r\nActionID: login_cmd\r\n\r\n`;
           socket.write(loginMsg);
           return;
         }
 
-        // Check login response
+        // 2. Check for login response
         if (!loggedIn && (buffer.includes('Response: Success') || buffer.includes('Authentication accepted'))) {
           loggedIn = true;
           buffer = '';
           commandSent = true;
-          const cmdMsg = `Action: Command\r\nCommand: ${command}\r\n\r\n`;
+
+          // Pipeline command + Ping to reliably and immediately detect the end of command output
+          const cmdMsg = `Action: Command\r\nCommand: ${command}\r\nActionID: run_cmd\r\n\r\nAction: Ping\r\nActionID: end_of_cmd\r\n\r\n`;
           socket.write(cmdMsg);
           return;
         }
 
         if (!loggedIn && buffer.includes('Response: Error')) {
-          clearTimeout(timeout);
-          socket.destroy();
-          return reject(new Error('AMI Authentication failed (check secret in manager.conf)'));
+          finish('AMI Authentication failed (check secret in manager.conf)', true);
+          return;
         }
 
-        // Read command output
+        // 3. Check for command completion via Ping Pong response or end markers
         if (commandSent) {
-          if (buffer.includes('--END COMMAND--') || (buffer.includes('Response: Error') && !buffer.includes('Response: Follows'))) {
-            commandOutput = buffer;
-            clearTimeout(timeout);
-            try { socket.write(`Action: Logoff\r\n\r\n`); } catch (_) { }
-            socket.destroy();
-            resolve(commandOutput);
+          if (
+            buffer.includes('ActionID: end_of_cmd') ||
+            buffer.includes('Ping: Pong') ||
+            buffer.includes('--END COMMAND--')
+          ) {
+            finish(buffer);
           }
         }
-
       });
 
       socket.on('error', (err) => {
-        clearTimeout(timeout);
-        reject(err);
+        finish(err, true);
       });
 
       socket.on('close', () => {
-        clearTimeout(timeout);
-        if (commandSent && commandOutput) {
-          resolve(commandOutput);
-        } else if (!commandSent) {
-          reject(new Error(`Connection closed by Asterisk (${this.host}:${this.port})`));
+        if (commandSent && buffer.length > 0) {
+          finish(buffer);
+        } else if (!isResolved) {
+          finish(`AMI Connection closed before command completed`, true);
         }
       });
     });
@@ -152,22 +162,30 @@ class AsteriskAMI {
     const lines = output.split('\n');
     let currentEndpoint = null;
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
+    for (const rawLine of lines) {
+      // Strip leading "Output: " if present from AMI
+      const line = rawLine.replace(/^Output:\s*/i, '').trim();
+      if (!line) continue;
 
-      // Check Endpoint header line
-      // e.g. "Endpoint:  1001/1001                             Not in use    0 of inf"
-      // or   "Endpoint:  1002                                  Unavailable   0 of inf"
-      if (trimmed.startsWith('Endpoint:')) {
-        const parts = trimmed.substring(9).trim().split(/\s+/);
+      // Skip template headers and dividers
+      if (line.includes('<Endpoint') || line.includes('<Aor') || line.startsWith('===') || line.startsWith('Objects found')) {
+        continue;
+      }
+
+      // Check Endpoint line
+      // e.g. "Endpoint:  1001                                       Not in use    0 of inf"
+      // or   "Endpoint:  1002/1002                                  Unavailable   0 of inf"
+      if (line.startsWith('Endpoint:')) {
+        const parts = line.substring(9).trim().split(/\s+/);
         const epRaw = parts[0] || '';
         const epName = epRaw.split('/')[0].trim();
+        if (!epName || epName.startsWith('<')) continue;
+
         const state = parts.slice(1).join(' ').replace(/\s+\d+\s+of\s+(inf|\d+).*$/i, '').trim();
 
         currentEndpoint = epName;
-        const isOnlineState = state &&
-          state.toLowerCase() !== 'unavailable' &&
+        const isOnlineState = state && 
+          state.toLowerCase() !== 'unavailable' && 
           state.toLowerCase() !== 'unknown' &&
           state.toLowerCase() !== 'offline';
 
@@ -180,25 +198,25 @@ class AsteriskAMI {
       }
 
       // Check Contact line
-      // e.g. "Contact:  1001/sip:1001@192.168.1.50:5060          39c636f3eb NonQual         nan"
-      // or   "Contact:  1002/sip:1002@2.26.124.211:51843         91a82c44ef Avail        14.231"
-      if (trimmed.startsWith('Contact:')) {
-        const parts = trimmed.substring(8).trim().split(/\s+/);
+      // e.g. "Contact:  1001/sip:1001@91.236.142.74:5398;x-ast-ori  6f30950c56 NonQual        -nan"
+      // or   "Contact:  1003/sip:1003@91.236.142.74:5391;ob;x-ast-  c62ec34afd Avail        32.975"
+      if (line.startsWith('Contact:')) {
+        const parts = line.substring(8).trim().split(/\s+/);
         const aorAndUri = parts[0] || '';
+        if (aorAndUri.startsWith('<')) continue;
+
         const slashIdx = aorAndUri.indexOf('/');
         const ep = slashIdx !== -1 ? aorAndUri.slice(0, slashIdx).trim() : currentEndpoint;
         const contactUri = slashIdx !== -1 ? aorAndUri.slice(slashIdx + 1).trim() : aorAndUri;
 
-        // parts[1] is the hash (e.g. 39c636f3eb)
-        // parts[2] is the status (Avail, NonQual, Unavail, Reachable)
-        // parts[3] is the RTT (e.g. 14.231 or nan)
+        // parts[1] is Hash, parts[2] is Status, parts[3] is RTT
         const statusStr = parts[2] || parts[1] || '';
         const rttVal = parts[3];
-        const rtt = (rttVal && rttVal.toLowerCase() !== 'nan') ? `${rttVal} ms` : null;
+        const rtt = (rttVal && !rttVal.toLowerCase().includes('nan')) ? `${rttVal} ms` : null;
 
         const isAvail = statusStr.toLowerCase() === 'avail' ||
-          statusStr.toLowerCase() === 'reachable' ||
-          statusStr.toLowerCase() === 'nonqual';
+                        statusStr.toLowerCase() === 'reachable' ||
+                        statusStr.toLowerCase() === 'nonqual';
 
         if (ep) {
           if (!statuses[ep]) {
@@ -350,11 +368,11 @@ class PJSIPConfigManager {
 
       const password = authSection ? (authSection.properties.password || '') : '';
       const username = authSection ? (authSection.properties.username || ext) : ext;
-      const qualify = aorSection && aorSection.properties.qualify_frequency !== undefined
-        ? parseInt(aorSection.properties.qualify_frequency, 10)
+      const qualify = aorSection && aorSection.properties.qualify_frequency !== undefined 
+        ? parseInt(aorSection.properties.qualify_frequency, 10) 
         : 30;
-      const maxContacts = aorSection && aorSection.properties.max_contacts
-        ? parseInt(aorSection.properties.max_contacts, 10)
+      const maxContacts = aorSection && aorSection.properties.max_contacts 
+        ? parseInt(aorSection.properties.max_contacts, 10) 
         : 1;
 
       let name = '';
