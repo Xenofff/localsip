@@ -95,14 +95,15 @@ class AsteriskAMI {
 
         // Read command output
         if (commandSent) {
-          if (buffer.includes('--END COMMAND--') || buffer.includes('Response: Error') || buffer.includes('\r\n\r\n')) {
+          if (buffer.includes('--END COMMAND--') || (buffer.includes('Response: Error') && !buffer.includes('Response: Follows'))) {
             commandOutput = buffer;
             clearTimeout(timeout);
-            socket.write(`Action: Logoff\r\n\r\n`);
+            try { socket.write(`Action: Logoff\r\n\r\n`); } catch (_) { }
             socket.destroy();
             resolve(commandOutput);
           }
         }
+
       });
 
       socket.on('error', (err) => {
@@ -165,8 +166,8 @@ class AsteriskAMI {
         const state = parts.slice(1).join(' ').replace(/\s+\d+\s+of\s+(inf|\d+).*$/i, '').trim();
 
         currentEndpoint = epName;
-        const isOnlineState = state && 
-          state.toLowerCase() !== 'unavailable' && 
+        const isOnlineState = state &&
+          state.toLowerCase() !== 'unavailable' &&
           state.toLowerCase() !== 'unknown' &&
           state.toLowerCase() !== 'offline';
 
@@ -196,8 +197,8 @@ class AsteriskAMI {
         const rtt = (rttVal && rttVal.toLowerCase() !== 'nan') ? `${rttVal} ms` : null;
 
         const isAvail = statusStr.toLowerCase() === 'avail' ||
-                        statusStr.toLowerCase() === 'reachable' ||
-                        statusStr.toLowerCase() === 'nonqual';
+          statusStr.toLowerCase() === 'reachable' ||
+          statusStr.toLowerCase() === 'nonqual';
 
         if (ep) {
           if (!statuses[ep]) {
@@ -349,11 +350,11 @@ class PJSIPConfigManager {
 
       const password = authSection ? (authSection.properties.password || '') : '';
       const username = authSection ? (authSection.properties.username || ext) : ext;
-      const qualify = aorSection && aorSection.properties.qualify_frequency !== undefined 
-        ? parseInt(aorSection.properties.qualify_frequency, 10) 
+      const qualify = aorSection && aorSection.properties.qualify_frequency !== undefined
+        ? parseInt(aorSection.properties.qualify_frequency, 10)
         : 30;
-      const maxContacts = aorSection && aorSection.properties.max_contacts 
-        ? parseInt(aorSection.properties.max_contacts, 10) 
+      const maxContacts = aorSection && aorSection.properties.max_contacts
+        ? parseInt(aorSection.properties.max_contacts, 10)
         : 1;
 
       let name = '';
