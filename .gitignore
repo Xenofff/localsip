@@ -9,3 +9,4 @@ data/
 *.swp
 .DS_Store
 config/pjsip_endpoints.conf
+config/extensions_telegram.conf

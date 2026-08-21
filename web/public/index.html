@@ -8,6 +8,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,7 +26,7 @@
           </svg>
         </div>
         <h1 class="auth-title">Asterisk PBX</h1>
-        <p class="auth-subtitle">Управление телефонией и аналитика</p>
+        <p class="auth-subtitle">Управление телефонией, защитой и Telegram</p>
       </div>
 
       <form id="loginForm" class="auth-form">
@@ -66,9 +68,9 @@
     </div>
   </div>
 
-  <!-- DASHBOARD VIEW -->
+  <!-- MAIN APP VIEW -->
   <div id="dashboardView" class="dashboard-wrapper hidden">
-    <!-- Header with Tabs -->
+    <!-- Header with 4 Navigation Tabs -->
     <header class="app-header">
       <div class="header-left">
         <div class="brand-logo">
@@ -81,10 +83,10 @@
           </div>
         </div>
 
-        <!-- Main Navigation Tabs -->
+        <!-- 4 Navigation Tabs -->
         <nav class="nav-tabs" role="tablist">
           <button class="nav-tab active" id="tabBtnDashboard" data-tab="dashboard">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="3" y="3" width="7" height="9" rx="1"/>
               <rect x="14" y="3" width="7" height="5" rx="1"/>
               <rect x="14" y="12" width="7" height="9" rx="1"/>
@@ -92,8 +94,9 @@
             </svg>
             <span>Дашборд</span>
           </button>
+
           <button class="nav-tab" id="tabBtnSubscribers" data-tab="subscribers">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
               <circle cx="9" cy="7" r="4"/>
               <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
@@ -101,6 +104,21 @@
             </svg>
             <span>Абоненты</span>
             <span id="navSubscribersBadge" class="nav-counter">0</span>
+          </button>
+
+          <button class="nav-tab" id="tabBtnSecurity" data-tab="security">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+            <span>Безопасность</span>
+            <span id="navBansBadge" class="nav-counter counter-danger">0</span>
+          </button>
+
+          <button class="nav-tab" id="tabBtnTelegram" data-tab="telegram">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+            </svg>
+            <span>Telegram Мост</span>
           </button>
         </nav>
       </div>
@@ -112,11 +130,11 @@
           <span id="liveClockText" class="mono">--:--:--</span>
         </div>
 
-        <button id="pjsipReloadBtn" class="btn btn-secondary btn-sm" title="Перезагрузить конфигурацию PJSIP">
+        <button id="pjsipReloadBtn" class="btn btn-secondary btn-sm" title="Перезагрузить PJSIP и Диалплан">
           <svg class="spin-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
           </svg>
-          <span>PJSIP Reload</span>
+          <span>Reload PBX</span>
         </button>
 
         <div class="user-menu">
@@ -130,14 +148,16 @@
       </div>
     </header>
 
-    <!-- TAB 1: DASHBOARD CONTENT -->
+    <!-- =========================================================
+         TAB 1: DASHBOARD
+    ========================================================== -->
     <div id="tabDashboardContent" class="tab-pane active">
       <main class="main-content">
         <!-- Top Status Banner -->
         <section class="dashboard-banner">
           <div class="banner-title-group">
-            <h2 class="section-title">Сводка и аналитика вызовов</h2>
-            <p class="section-desc">Мониторинг активности телефонной станции и каналов связи в реальном времени</p>
+            <h2 class="section-title">Сводка телефонии и аналитика</h2>
+            <p class="section-desc">Мониторинг вызовов, активности абонентов и состояния защиты периметра</p>
           </div>
 
           <div class="system-status-pills">
@@ -156,8 +176,8 @@
           </div>
         </section>
 
-        <!-- KPI Metrics Grid -->
-        <section class="stats-grid">
+        <!-- KPI Metrics Grid (Including Security KPI) -->
+        <section class="stats-grid stats-grid-5">
           <!-- KPI 1: Calls Count -->
           <div class="stat-card stat-card-kpi">
             <div class="stat-top">
@@ -248,6 +268,26 @@
               <span id="kpiOnlineNames" class="stat-subtext">Мониторинг регистрации</span>
             </div>
           </div>
+
+          <!-- KPI 5: Security Defense Widget -->
+          <div class="stat-card stat-card-kpi stat-card-security">
+            <div class="stat-top">
+              <div class="stat-icon icon-rose">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+              </div>
+              <button class="btn btn-ghost btn-sm text-xs" onclick="document.getElementById('tabBtnSecurity').click()">Подробнее &rarr;</button>
+            </div>
+            <div class="stat-info">
+              <span class="stat-label">Защита периметра</span>
+              <div class="kpi-val-row">
+                <span id="dashActiveBans" class="stat-value text-danger">0</span>
+                <span class="badge-danger-pill">Банов Fail2ban</span>
+              </div>
+              <span id="dashSecuritySub" class="stat-subtext">Отражено атак за 24ч: 0</span>
+            </div>
+          </div>
         </section>
 
         <!-- Charts & Breakdown Section -->
@@ -287,7 +327,7 @@
 
             <div class="direction-stat-item">
               <div class="direction-info">
-                <span class="direction-name">Telegram мост (tg2sip / 200)</span>
+                <span class="direction-name">Telegram мост (201-299 / tg2sip)</span>
                 <span id="dirTgCount" class="direction-val mono">0 зв.</span>
               </div>
               <div class="progress-bar-bg">
@@ -347,10 +387,11 @@
       </main>
     </div>
 
-    <!-- TAB 2: SUBSCRIBERS CONTENT -->
+    <!-- =========================================================
+         TAB 2: SUBSCRIBERS
+    ========================================================== -->
     <div id="tabSubscribersContent" class="tab-pane">
       <main class="main-content">
-        <!-- Subscribers Tab Subheader -->
         <section class="dashboard-banner">
           <div class="banner-title-group">
             <h2 class="section-title">Список абонентов PJSIP</h2>
@@ -368,7 +409,7 @@
           </div>
         </section>
 
-        <!-- Controls & Filter Toolbar -->
+        <!-- Toolbar -->
         <section class="toolbar-section">
           <div class="search-box">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -393,18 +434,13 @@
           </button>
         </section>
 
-        <!-- Subscribers List / Grid -->
+        <!-- Grid -->
         <section class="subscribers-container">
-          <div id="subscribersList" class="subscribers-grid">
-            <!-- Dynamically populated -->
-          </div>
-
-          <!-- Empty State -->
+          <div id="subscribersList" class="subscribers-grid"></div>
           <div id="emptyState" class="empty-state hidden">
             <div class="empty-icon">
               <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <circle cx="12" cy="12" r="10"/>
-                <line x1="8" y1="12" x2="16" y2="12"/>
+                <circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/>
               </svg>
             </div>
             <h3>Абоненты не найдены</h3>
@@ -413,8 +449,298 @@
         </section>
       </main>
     </div>
+
+    <!-- =========================================================
+         TAB 3: SECURITY & FAIL2BAN
+    ========================================================== -->
+    <div id="tabSecurityContent" class="tab-pane">
+      <main class="main-content">
+        <section class="dashboard-banner">
+          <div class="banner-title-group">
+            <h2 class="section-title">Центр безопасности & Fail2ban</h2>
+            <p class="section-desc">Автоматическая блокировка сканеров портов, брутфорса паролей и SIP-флуда (порт 51843/udp)</p>
+          </div>
+
+          <div class="system-status-pills">
+            <div class="status-pill status-online">
+              <span class="status-dot"></span>
+              <span>Fail2ban: <strong>Активен (jail: asterisk)</strong></span>
+            </div>
+            <div class="status-pill status-neutral">
+              <span>Правило: <strong>3 ошибки за 30 мин &rarr; бан 24ч</strong></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Security Threat Summary Tiles -->
+        <section class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-top">
+              <div class="stat-icon icon-rose">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+              </div>
+              <span class="badge-danger-pill">Активно</span>
+            </div>
+            <div class="stat-info">
+              <span class="stat-label">Активные блокировки IP</span>
+              <span id="secActiveBansCount" class="stat-value text-danger">0</span>
+              <span class="stat-subtext">Хосты заблокированы на уровне iptables</span>
+            </div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-top">
+              <div class="stat-icon icon-purple">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+              </div>
+              <span class="badge badge-neutral">GeoIP</span>
+            </div>
+            <div class="stat-info">
+              <span class="stat-label">Главный источник атак</span>
+              <span id="secTopCountry" class="stat-value">--</span>
+              <span id="secTopCountryCount" class="stat-subtext">Попыток проникновения</span>
+            </div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-top">
+              <div class="stat-icon icon-green">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </div>
+              <span class="badge badge-neutral">Whitelist</span>
+            </div>
+            <div class="stat-info">
+              <span class="stat-label">Белый список (Whitelist)</span>
+              <span id="secWhitelistCount" class="stat-value">0</span>
+              <span class="stat-subtext">Доверенные IP-адреса</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Interactive Threat Map & Top Countries -->
+        <section class="dashboard-analytics-grid">
+          <!-- Left: Leaflet Geo Map of Attackers -->
+          <div class="chart-card">
+            <div class="card-header-between">
+              <div>
+                <h3 class="card-title">География заблокированных источников (GeoIP)</h3>
+                <span class="card-subtitle">Интерактивная карта источников атак на SIP порт</span>
+              </div>
+              <span class="badge badge-neutral" id="mapMarkersCount">0 меток</span>
+            </div>
+            <div id="securityGeoMap" class="security-map-container"></div>
+          </div>
+
+          <!-- Right: Country Radar & Manual Ban Action -->
+          <div class="highlights-card">
+            <h3 class="card-title">Топ атакующих стран</h3>
+            <span class="card-subtitle">Распределение заблокированных хостов</span>
+
+            <div id="secCountryBars" class="country-threat-list">
+              <!-- Dynamically populated -->
+            </div>
+
+            <!-- Manual Ban / Whitelist Box -->
+            <div class="quick-action-box">
+              <h4>Быстрый ручной бан IP</h4>
+              <form id="manualBanForm" class="quick-form-row">
+                <input type="text" id="banIpInput" placeholder="Например: 194.26.29.112" required>
+                <button type="submit" class="btn btn-danger btn-sm">Забанить</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- Active Bans Table -->
+        <section class="recent-cdr-card">
+          <div class="card-header-between">
+            <div>
+              <h3 class="card-title">Список заблокированных IP (Fail2ban Jails)</h3>
+              <span class="card-subtitle">Активные правила блокировки сетевого трафика</span>
+            </div>
+            <button id="refreshSecurityBtn" class="btn btn-secondary btn-sm">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              <span>Обновить</span>
+            </button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="cdr-table">
+              <thead>
+                <tr>
+                  <th>IP-Адрес</th>
+                  <th>Локация (GeoIP)</th>
+                  <th>Причина блокировки</th>
+                  <th>Время бана</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody id="bannedIpsTableBody">
+                <tr><td colspan="5" class="text-center py-4 text-muted">Загрузка данных...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Whitelist & Incident Log Section -->
+        <section class="dashboard-analytics-grid">
+          <!-- Whitelist Manager -->
+          <div class="chart-card">
+            <div class="card-header-between">
+              <div>
+                <h3 class="card-title">Белый список IP (Whitelist)</h3>
+                <span class="card-subtitle">IP-адреса, защищенные от автобана</span>
+              </div>
+            </div>
+
+            <form id="addWhitelistForm" class="quick-form-row mb-3">
+              <input type="text" id="whitelistIpInput" placeholder="IP адрес (например 2.26.124.211)" required>
+              <input type="text" id="whitelistDescInput" placeholder="Описание (Офис / Сервер)">
+              <button type="submit" class="btn btn-primary btn-sm">Добавить</button>
+            </form>
+
+            <div class="table-responsive">
+              <table class="cdr-table">
+                <thead>
+                  <tr>
+                    <th>IP Адрес</th>
+                    <th>Описание</th>
+                    <th>Дата</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="whitelistTableBody">
+                  <!-- Populated -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Incidents Log Stream -->
+          <div class="highlights-card">
+            <h3 class="card-title">Журнал инцидентов безопасности</h3>
+            <span class="card-subtitle">Последние события фильтрации</span>
+
+            <div id="secIncidentsStream" class="incidents-stream">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- =========================================================
+         TAB 4: TELEGRAM BRIDGE & SPEED DIAL
+    ========================================================== -->
+    <div id="tabTelegramContent" class="tab-pane">
+      <main class="main-content">
+        <section class="dashboard-banner">
+          <div class="banner-title-group">
+            <h2 class="section-title">Telegram SIP Мост (tg2sip)</h2>
+            <p class="section-desc">Прямые звонки из SIP телефонов (Cisco, MicroSIP) в Telegram и умная переадресация вызовов</p>
+          </div>
+
+          <div class="header-actions">
+            <button id="openAddTgContactBtn" class="btn btn-primary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>+ Добавить Telegram контакт</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Status & Dialing Quick Guide -->
+        <section class="dashboard-analytics-grid">
+          <!-- Bridge Info Card -->
+          <div class="stat-card">
+            <div class="card-header-between">
+              <div class="stat-info">
+                <span class="stat-label">Шлюз tg2sip</span>
+                <span class="stat-value text-sm" style="font-size: 18px; margin-top: 4px;">PJSIP / 127.0.0.1:5062</span>
+              </div>
+              <span class="status-pill status-online"><span class="status-dot"></span>Шлюз активен</span>
+            </div>
+            <p class="text-sm text-muted mt-2">
+              Аудиокодеки: <strong>G.711 (alaw, ulaw) &rarr; Telegram Voice Opus</strong>.<br>
+              Контекст входящих: <code>[from-tg]</code> &rarr; направляется на Cisco (1001).
+            </p>
+          </div>
+
+          <!-- Speed Dial Instruction Card -->
+          <div class="highlights-card">
+            <h3 class="card-title">Как звонить в Telegram с SIP аппарата</h3>
+            <ul class="tg-instruction-list">
+              <li><strong class="mono" style="color:#60a5fa">200</strong> &rarr; Вызов в общий Telegram шлюз по умолчанию</li>
+              <li><strong class="mono" style="color:#34d399">201 - 299</strong> &rarr; Прямой быстрый набор контакта из таблицы ниже</li>
+              <li><strong class="mono" style="color:#fbbf24">ID (6-10 цифр)</strong> &rarr; Прямой вызов любого пользователя Telegram по его числовому ID</li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- Telegram Speed Dial Phonebook -->
+        <section class="recent-cdr-card">
+          <div class="card-header-between">
+            <div>
+              <h3 class="card-title">Телефонная книга Telegram (Быстрый набор 201-299)</h3>
+              <span class="card-subtitle">Короткие номера для быстрого набора с физических аппаратов Cisco</span>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="cdr-table">
+              <thead>
+                <tr>
+                  <th>Короткий номер</th>
+                  <th>Имя контакта</th>
+                  <th>Telegram Username</th>
+                  <th>Telegram ID</th>
+                  <th>Статус</th>
+                  <th>Действия</th>
+                </tr>
+              </thead>
+              <tbody id="tgContactsTableBody">
+                <!-- Populated -->
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Follow Me Smart Forwarding Rules -->
+        <section class="recent-cdr-card">
+          <div class="card-header-between">
+            <div>
+              <h3 class="card-title">Умная переадресация (Follow Me &rarr; Telegram)</h3>
+              <span class="card-subtitle">Автоматический перевод звонка в Telegram, если SIP абонент не поднял трубку</span>
+            </div>
+            <button id="openAddRuleBtn" class="btn btn-secondary btn-sm">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Настроить правило</span>
+            </button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="cdr-table">
+              <thead>
+                <tr>
+                  <th>SIP Абонент</th>
+                  <th>Таймаут (сек)</th>
+                  <th>Куда переводить (TG Контакт)</th>
+                  <th>Статус правила</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody id="tgRulesTableBody">
+                <!-- Populated -->
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
   </div>
 
+  <!-- =========================================================
+       MODALS
+  ========================================================== -->
   <!-- MODAL: ADD SUBSCRIBER -->
   <div id="addModal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -435,7 +761,6 @@
             <div class="form-group">
               <label for="addName">Название / Описание</label>
               <input type="text" id="addName" name="name" placeholder="Например: Бухгалтерия или Cisco 1005">
-              <small class="form-hint">Имя пользователя или устройство</small>
             </div>
           </div>
 
@@ -444,9 +769,7 @@
             <div class="password-input-group">
               <input type="text" id="addPassword" name="password" required placeholder="Введите или сгенерируйте токен">
               <button type="button" id="generatePassBtn" class="btn btn-secondary btn-sm" title="Сгенерировать 16-значный токен">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
-                </svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
                 <span>Токен 16 знаков</span>
               </button>
             </div>
@@ -456,7 +779,6 @@
             <div class="form-group">
               <label for="addQualify">Qualify Frequency (сек)</label>
               <input type="number" id="addQualify" name="qualifyFrequency" value="30" min="0" max="3600">
-              <small class="form-hint">30 для софтфонов, 0 для Cisco</small>
             </div>
 
             <div class="form-group">
@@ -464,22 +786,11 @@
               <input type="number" id="addMaxContacts" name="maxContacts" value="1" min="1" max="10">
             </div>
           </div>
-
-          <div class="info-alert">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="12" y1="16" x2="12" y2="12"/>
-              <line x1="12" y1="8" x2="12.01" y2="8"/>
-            </svg>
-            <span>Данные запишутся в SQLite и динамический файл <strong>pjsip_endpoints.conf</strong> с моментальным <strong>pjsip reload</strong>.</span>
-          </div>
         </div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="addModal">Отмена</button>
-          <button type="submit" class="btn btn-primary" id="saveAddBtn">
-            <span>Создать и применить</span>
-          </button>
+          <button type="submit" class="btn btn-primary" id="saveAddBtn">Создать и применить</button>
         </div>
       </form>
     </div>
@@ -513,10 +824,8 @@
             <label for="editPassword">SIP Пароль (Токен)</label>
             <div class="password-input-group">
               <input type="text" id="editPassword" name="password" required>
-              <button type="button" id="editGeneratePassBtn" class="btn btn-secondary btn-sm" title="Сгенерировать 16-значный токен">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
-                </svg>
+              <button type="button" id="editGeneratePassBtn" class="btn btn-secondary btn-sm">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
                 <span>Токен 16 знаков</span>
               </button>
             </div>
@@ -537,9 +846,7 @@
 
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="editModal">Отмена</button>
-          <button type="submit" class="btn btn-primary" id="saveEditBtn">
-            <span>Сохранить изменения (Reload)</span>
-          </button>
+          <button type="submit" class="btn btn-primary" id="saveEditBtn">Сохранить изменения (Reload)</button>
         </div>
       </form>
     </div>
@@ -554,57 +861,23 @@
       </div>
 
       <div class="modal-body">
-        <p class="modal-desc">Используйте эти параметры для настройки программного (MicroSIP, Linphone) или аппаратного телефона (Cisco, Yealink):</p>
-
+        <p class="modal-desc">Используйте эти параметры для настройки программного или аппаратного телефона:</p>
         <div class="sip-config-table">
           <div class="sip-config-row">
-            <span class="sip-label">SIP Сервер / Host:</span>
-            <div class="sip-val-group">
-              <code id="sipServerVal" class="mono">2.26.124.211</code>
-              <button class="btn-copy-sm" data-copy-target="sipServerVal" title="Скопировать">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              </button>
-            </div>
+            <span class="sip-label">SIP Сервер:</span>
+            <div class="sip-val-group"><code id="sipServerVal" class="mono">2.26.124.211</code><button class="btn-copy-sm" data-copy-target="sipServerVal"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
           </div>
-
           <div class="sip-config-row">
             <span class="sip-label">SIP Port:</span>
-            <div class="sip-val-group">
-              <code id="sipPortVal" class="mono">51843</code>
-              <button class="btn-copy-sm" data-copy-target="sipPortVal" title="Скопировать">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              </button>
-            </div>
+            <div class="sip-val-group"><code id="sipPortVal" class="mono">51843</code><button class="btn-copy-sm" data-copy-target="sipPortVal"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
           </div>
-
           <div class="sip-config-row">
-            <span class="sip-label">Username / Login:</span>
-            <div class="sip-val-group">
-              <code id="sipUserVal" class="mono">1001</code>
-              <button class="btn-copy-sm" data-copy-target="sipUserVal" title="Скопировать">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              </button>
-            </div>
+            <span class="sip-label">Username:</span>
+            <div class="sip-val-group"><code id="sipUserVal" class="mono">1001</code><button class="btn-copy-sm" data-copy-target="sipUserVal"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
           </div>
-
           <div class="sip-config-row">
             <span class="sip-label">Password:</span>
-            <div class="sip-val-group">
-              <code id="sipPassVal" class="mono">••••••••</code>
-              <button class="btn-copy-sm" data-copy-target="sipPassVal" title="Скопировать">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <div class="sip-config-row">
-            <span class="sip-label">Transport:</span>
-            <span class="badge badge-neutral">UDP</span>
-          </div>
-
-          <div class="sip-config-row">
-            <span class="sip-label">Audio Codecs:</span>
-            <span class="badge badge-neutral">alaw, ulaw (G.711)</span>
+            <div class="sip-val-group"><code id="sipPassVal" class="mono">••••••••</code><button class="btn-copy-sm" data-copy-target="sipPassVal"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
           </div>
         </div>
       </div>
@@ -615,17 +888,100 @@
     </div>
   </div>
 
+  <!-- MODAL: ADD/EDIT TELEGRAM CONTACT -->
+  <div id="tgContactModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="tgContactModalTitle" class="modal-title">Добавить Telegram контакт</h2>
+        <button class="modal-close" data-close-modal="tgContactModal">&times;</button>
+      </div>
+
+      <form id="tgContactForm">
+        <input type="hidden" id="tgContactId">
+        <div class="modal-body">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="tgShortExt">Короткий номер (201-299) *</label>
+              <input type="text" id="tgShortExt" placeholder="201" pattern="^[0-9]{2,5}$" required>
+              <small class="form-hint">Номер для набора с аппарата</small>
+            </div>
+            <div class="form-group">
+              <label for="tgContactName">Имя контакта *</label>
+              <input type="text" id="tgContactName" placeholder="Владимир" required>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="tgUsername">Telegram Username *</label>
+              <input type="text" id="tgUsername" placeholder="vladimir_dev (без @)" required>
+            </div>
+            <div class="form-group">
+              <label for="tgId">Telegram ID (опционально)</label>
+              <input type="text" id="tgId" placeholder="18239401">
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="tgContactModal">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="saveTgContactBtn">Сохранить (Reload)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD FOLLOW ME RULE -->
+  <div id="tgRuleModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Настройка переадресации Follow Me</h2>
+        <button class="modal-close" data-close-modal="tgRuleModal">&times;</button>
+      </div>
+
+      <form id="tgRuleForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="ruleSubExt">SIP Абонент (Чей звонок переводить) *</label>
+            <select id="ruleSubExt" class="form-select" required>
+              <!-- Options -->
+            </select>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="ruleTimeout">Таймаут до перевода (сек) *</label>
+              <input type="number" id="ruleTimeout" value="15" min="5" max="60" required>
+              <small class="form-hint">Время ожидания ответа на SIP трубке</small>
+            </div>
+
+            <div class="form-group">
+              <label for="ruleTgContact">Кому в Telegram звонить *</label>
+              <select id="ruleTgContact" class="form-select" required>
+                <!-- Options -->
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="tgRuleModal">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="saveTgRuleBtn">Сохранить правило</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: DELETE CONFIRMATION -->
   <div id="deleteModal" class="modal-backdrop hidden">
     <div class="modal-card modal-card-sm">
       <div class="modal-header">
-        <h2 class="modal-title text-danger">Удаление абонента</h2>
+        <h2 class="modal-title text-danger">Подтверждение удаления</h2>
         <button class="modal-close" data-close-modal="deleteModal">&times;</button>
       </div>
 
       <div class="modal-body">
-        <p>Вы действительно хотите удалить абонента <strong id="deleteExtName">1002</strong>?</p>
-        <p class="text-sm text-muted">Абонент будет удален из базы SQLite и файла endpoints с выполнением pjsip reload.</p>
+        <p>Вы действительно хотите удалить <strong id="deleteExtName">...</strong>?</p>
       </div>
 
       <div class="modal-footer">

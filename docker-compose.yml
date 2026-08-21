@@ -8,6 +8,7 @@ services:
       - ./config/pjsip.conf:/etc/asterisk/pjsip.conf
       - ./config/pjsip_endpoints.conf:/etc/asterisk/pjsip_endpoints.conf
       - ./config/extensions.conf:/etc/asterisk/extensions.conf
+      - ./config/extensions_telegram.conf:/etc/asterisk/extensions_telegram.conf
       - ./config/rtp.conf:/etc/asterisk/rtp.conf
       - ./config/manager.conf:/etc/asterisk/manager.conf
       - ./config/logger.conf:/etc/asterisk/logger.conf
@@ -29,13 +30,16 @@ services:
       - PORT=3000
       - DB_PATH=/app/data/subscribers.db
       - PJSIP_ENDPOINTS_PATH=/etc/asterisk/pjsip_endpoints.conf
+      - EXTENSIONS_TG_PATH=/etc/asterisk/extensions_telegram.conf
       - CDR_CSV_PATH=/var/log/asterisk/cdr-csv/Master.csv
       - ASTERISK_HOST=127.0.0.1
       - ASTERISK_AMI_PORT=5038
     volumes:
       - ./data:/app/data
       - ./config/pjsip_endpoints.conf:/etc/asterisk/pjsip_endpoints.conf
+      - ./config/extensions_telegram.conf:/etc/asterisk/extensions_telegram.conf
       - /var/log/asterisk:/var/log/asterisk:ro
+      - /var/run/fail2ban:/var/run/fail2ban:ro
     depends_on:
       - asterisk
 
