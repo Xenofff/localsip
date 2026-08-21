@@ -6,6 +6,7 @@ services:
     network_mode: host
     volumes:
       - ./config/pjsip.conf:/etc/asterisk/pjsip.conf
+      - ./config/pjsip_endpoints.conf:/etc/asterisk/pjsip_endpoints.conf
       - ./config/extensions.conf:/etc/asterisk/extensions.conf
       - ./config/rtp.conf:/etc/asterisk/rtp.conf
       - ./config/manager.conf:/etc/asterisk/manager.conf
@@ -24,11 +25,13 @@ services:
       - .env
     environment:
       - PORT=3000
-      - PJSIP_CONF_PATH=/etc/asterisk/pjsip.conf
+      - DB_PATH=/app/data/subscribers.db
+      - PJSIP_ENDPOINTS_PATH=/etc/asterisk/pjsip_endpoints.conf
       - ASTERISK_HOST=127.0.0.1
       - ASTERISK_AMI_PORT=5038
     volumes:
-      - ./config/pjsip.conf:/etc/asterisk/pjsip.conf
+      - ./data:/app/data
+      - ./config/pjsip_endpoints.conf:/etc/asterisk/pjsip_endpoints.conf
     depends_on:
       - asterisk
 

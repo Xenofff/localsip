@@ -6,6 +6,7 @@ import path from 'path';
 import net from 'net';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import Database from 'better-sqlite3';
 
 dotenv.config();
 
@@ -26,17 +27,148 @@ const DOMAIN = process.env.DOMAIN || 'pbx.gidcam.online';
 const SIP_PORT = process.env.SIP_PORT || '51843';
 const SIP_HOST = process.env.SIP_HOST || '2.26.124.211';
 
-// Determine pjsip.conf path
-const candidatePaths = [
-  process.env.PJSIP_CONF_PATH,
-  '/etc/asterisk/pjsip.conf',
-  path.resolve(__dirname, '../config/pjsip.conf'),
-  path.resolve(__dirname, 'config/pjsip.conf')
-];
-const PJSIP_CONF_PATH = candidatePaths.find(p => p && fs.existsSync(p)) || path.resolve(__dirname, '../config/pjsip.conf');
+// Path configuration for SQLite & Dynamic PJSIP Endpoints Include
+const defaultDbPath = path.resolve(__dirname, '../data/subscribers.db');
+const DB_PATH = process.env.DB_PATH || (fs.existsSync('/app/data') ? '/app/data/subscribers.db' : defaultDbPath);
 
-console.log(`[PBX-Admin] Using PJSIP config file: ${PJSIP_CONF_PATH}`);
+const candidateEndpointsPaths = [
+  process.env.PJSIP_ENDPOINTS_PATH,
+  '/etc/asterisk/pjsip_endpoints.conf',
+  path.resolve(__dirname, '../config/pjsip_endpoints.conf'),
+  path.resolve(__dirname, 'config/pjsip_endpoints.conf')
+];
+const PJSIP_ENDPOINTS_PATH = candidateEndpointsPaths.find(p => p && fs.existsSync(p)) || path.resolve(__dirname, '../config/pjsip_endpoints.conf');
+
+console.log(`[PBX-Admin] SQLite Database Path: ${DB_PATH}`);
+console.log(`[PBX-Admin] Dynamic PJSIP Endpoints Path: ${PJSIP_ENDPOINTS_PATH}`);
 console.log(`[PBX-Admin] Target Asterisk AMI: ${ASTERISK_HOST}:${ASTERISK_AMI_PORT}`);
+
+// ==========================================
+// SQLite Database Setup & Migration
+// ==========================================
+const dbDir = path.dirname(DB_PATH);
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
+}
+
+const db = new Database(DB_PATH);
+db.pragma('journal_mode = WAL');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS subscribers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    extension TEXT UNIQUE NOT NULL,
+    name TEXT,
+    password TEXT NOT NULL,
+    context TEXT DEFAULT 'internal',
+    qualify_frequency INTEGER DEFAULT 30,
+    max_contacts INTEGER DEFAULT 1,
+    is_system INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+`);
+
+// Seed initial subscribers if table is empty
+const subscriberCount = db.prepare('SELECT COUNT(*) as count FROM subscribers').get().count;
+if (subscriberCount === 0) {
+  console.log('[PBX-Admin] Initializing SQLite database with default subscribers (1001-1004)...');
+  const insertStmt = db.prepare(`
+    INSERT INTO subscribers (extension, name, password, context, qualify_frequency, max_contacts, is_system)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const initialSubscribers = [
+    ['1001', 'Cisco SPA122 (1001)', 'jbjqnazUkiXHvv1E', 'internal', 0, 1, 0],
+    ['1002', 'Абонент 1002', 'oMSEEShkUz2LPIKA', 'internal', 30, 1, 0],
+    ['1003', 'Абонент 1003', 'RRbNHcsPuYHOBFK2', 'internal', 30, 1, 0],
+    ['1004', 'Абонент 1004', 'uoFD0iy2ifk1R8Yj', 'internal', 30, 1, 0]
+  ];
+
+  const insertMany = db.transaction((subs) => {
+    for (const sub of subs) {
+      insertStmt.run(...sub);
+    }
+  });
+  insertMany(initialSubscribers);
+}
+
+// ==========================================
+// Dynamic PJSIP Endpoints Generator
+// ==========================================
+function syncEndpointsFile() {
+  try {
+    const rows = db.prepare('SELECT * FROM subscribers WHERE is_system = 0 ORDER BY CAST(extension AS INTEGER) ASC, extension ASC').all();
+
+    const outputParts = [];
+
+    for (const sub of rows) {
+      const ext = String(sub.extension).trim();
+      const authName = ext === '1001' ? 'cisco-auth' : `${ext}-auth`;
+      const nameComment = sub.name ? sub.name : `Абонент ${ext}`;
+      const qualify = sub.qualify_frequency !== null && sub.qualify_frequency !== undefined ? sub.qualify_frequency : 30;
+      const maxContacts = sub.max_contacts || 1;
+      const context = sub.context || 'internal';
+
+      const block = `; =========================================================
+; ${nameComment}
+; =========================================================
+
+[${authName}]
+type=auth
+auth_type=userpass
+username=${ext}
+password=${sub.password}
+realm=*
+
+[${ext}]
+type=aor
+max_contacts=${maxContacts}
+remove_existing=yes
+qualify_frequency=${qualify}
+
+[${ext}]
+type=endpoint
+transport=transport-udp
+context=${context}
+
+disallow=all
+allow=alaw
+allow=ulaw
+
+auth=${authName}
+aors=${ext}
+
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+
+rtp_timeout=30
+rtp_timeout_hold=60
+`;
+      outputParts.push(block);
+    }
+
+    const finalContent = outputParts.join('\n');
+
+    // Ensure target directory exists
+    const targetDir = path.dirname(PJSIP_ENDPOINTS_PATH);
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+
+    // Direct write to avoid Docker bind mount EBUSY errors
+    fs.writeFileSync(PJSIP_ENDPOINTS_PATH, finalContent, 'utf8');
+    console.log(`[PBX-Admin] Successfully synchronized ${rows.length} endpoints to ${PJSIP_ENDPOINTS_PATH}`);
+    return true;
+  } catch (err) {
+    console.error('[PBX-Admin] Failed to sync endpoints file:', err);
+    throw err;
+  }
+}
+
+// Initial sync on startup
+syncEndpointsFile();
 
 // ==========================================
 // Asterisk AMI Client
@@ -75,13 +207,13 @@ class AsteriskAMI {
       }, 5000);
 
       socket.connect(this.port, this.host, () => {
-        // Connected to AMI
+        // Connected
       });
 
       socket.on('data', (data) => {
         buffer += data.toString('utf8');
 
-        // 1. Check for initial banner
+        // 1. Initial banner
         if (!loggedIn && buffer.includes('Asterisk Call Manager')) {
           buffer = '';
           const loginMsg = `Action: Login\r\nUsername: ${this.username}\r\nSecret: ${this.secret}\r\nEvents: off\r\nActionID: login_cmd\r\n\r\n`;
@@ -89,13 +221,13 @@ class AsteriskAMI {
           return;
         }
 
-        // 2. Check for login response
+        // 2. Login response
         if (!loggedIn && (buffer.includes('Response: Success') || buffer.includes('Authentication accepted'))) {
           loggedIn = true;
           buffer = '';
           commandSent = true;
 
-          // Pipeline command + Ping to reliably and immediately detect the end of command output
+          // Pipeline command + Ping for instant completion detection
           const cmdMsg = `Action: Command\r\nCommand: ${command}\r\nActionID: run_cmd\r\n\r\nAction: Ping\r\nActionID: end_of_cmd\r\n\r\n`;
           socket.write(cmdMsg);
           return;
@@ -106,7 +238,7 @@ class AsteriskAMI {
           return;
         }
 
-        // 3. Check for command completion via Ping Pong response or end markers
+        // 3. Command output completion via Ping Pong response or end markers
         if (commandSent) {
           if (
             buffer.includes('ActionID: end_of_cmd') ||
@@ -163,18 +295,15 @@ class AsteriskAMI {
     let currentEndpoint = null;
 
     for (const rawLine of lines) {
-      // Strip leading "Output: " if present from AMI
+      // Strip leading "Output: " from AMI
       const line = rawLine.replace(/^Output:\s*/i, '').trim();
       if (!line) continue;
 
-      // Skip template headers and dividers
       if (line.includes('<Endpoint') || line.includes('<Aor') || line.startsWith('===') || line.startsWith('Objects found')) {
         continue;
       }
 
       // Check Endpoint line
-      // e.g. "Endpoint:  1001                                       Not in use    0 of inf"
-      // or   "Endpoint:  1002/1002                                  Unavailable   0 of inf"
       if (line.startsWith('Endpoint:')) {
         const parts = line.substring(9).trim().split(/\s+/);
         const epRaw = parts[0] || '';
@@ -198,8 +327,6 @@ class AsteriskAMI {
       }
 
       // Check Contact line
-      // e.g. "Contact:  1001/sip:1001@91.236.142.74:5398;x-ast-ori  6f30950c56 NonQual        -nan"
-      // or   "Contact:  1003/sip:1003@91.236.142.74:5391;ob;x-ast-  c62ec34afd Avail        32.975"
       if (line.startsWith('Contact:')) {
         const parts = line.substring(8).trim().split(/\s+/);
         const aorAndUri = parts[0] || '';
@@ -209,7 +336,6 @@ class AsteriskAMI {
         const ep = slashIdx !== -1 ? aorAndUri.slice(0, slashIdx).trim() : currentEndpoint;
         const contactUri = slashIdx !== -1 ? aorAndUri.slice(slashIdx + 1).trim() : aorAndUri;
 
-        // parts[1] is Hash, parts[2] is Status, parts[3] is RTT
         const statusStr = parts[2] || parts[1] || '';
         const rttVal = parts[3];
         const rtt = (rttVal && !rttVal.toLowerCase().includes('nan')) ? `${rttVal} ms` : null;
@@ -239,318 +365,6 @@ class AsteriskAMI {
 }
 
 const ami = new AsteriskAMI(ASTERISK_HOST, ASTERISK_AMI_PORT, ASTERISK_AMI_USER, ASTERISK_AMI_SECRET);
-
-// ==========================================
-// PJSIP Config Parser & Generator
-// ==========================================
-class PJSIPConfigManager {
-  constructor(filePath) {
-    this.filePath = filePath;
-  }
-
-  readRaw() {
-    if (!fs.existsSync(this.filePath)) {
-      return '';
-    }
-    return fs.readFileSync(this.filePath, 'utf8');
-  }
-
-  parse() {
-    const raw = this.readRaw();
-    const lines = raw.split('\n');
-
-    let headerLines = [];
-    let tg2sipLines = [];
-    let isHeader = true;
-    let isTg2sip = false;
-
-    const sections = [];
-    let currentSection = null;
-    let currentComments = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const trimmed = line.trim();
-
-      // Comment
-      if (trimmed.startsWith(';')) {
-        if (isHeader) {
-          if (trimmed.includes('Cisco') || trimmed.includes('Абонент') || trimmed.includes('tg2sip')) {
-            isHeader = false;
-          } else {
-            headerLines.push(line);
-            continue;
-          }
-        }
-
-        if (trimmed.includes('tg2sip')) {
-          isTg2sip = true;
-        }
-
-        if (isTg2sip) {
-          tg2sipLines.push(line);
-        } else {
-          currentComments.push(trimmed.replace(/^;+\s*/, ''));
-        }
-        continue;
-      }
-
-      // Section header [section-name]
-      const sectionMatch = trimmed.match(/^\[([^\]]+)\]$/);
-      if (sectionMatch) {
-        const sectionName = sectionMatch[1].trim();
-
-        if (sectionName === 'global' || sectionName === 'transport-udp') {
-          isHeader = true;
-          headerLines.push(line);
-          continue;
-        } else {
-          isHeader = false;
-        }
-
-        if (sectionName.startsWith('tg2sip')) {
-          isTg2sip = true;
-          tg2sipLines.push(line);
-          continue;
-        } else if (isTg2sip) {
-          isTg2sip = false;
-        }
-
-        // New section
-        currentSection = {
-          name: sectionName,
-          comments: [...currentComments],
-          properties: {}
-        };
-        sections.push(currentSection);
-        currentComments = [];
-        continue;
-      }
-
-      // Inside a section or header
-      if (isHeader) {
-        headerLines.push(line);
-      } else if (isTg2sip) {
-        tg2sipLines.push(line);
-      } else if (currentSection && trimmed.includes('=')) {
-        const eqIdx = trimmed.indexOf('=');
-        const key = trimmed.slice(0, eqIdx).trim();
-        const value = trimmed.slice(eqIdx + 1).trim();
-        currentSection.properties[key] = value;
-      }
-    }
-
-    const subscribers = [];
-
-    // Protected tg2sip
-    subscribers.push({
-      id: 'tg2sip',
-      extension: 'tg2sip',
-      name: 'Telegram SIP Bridge (tg2sip)',
-      password: '••••••••',
-      context: 'internal',
-      maxContacts: 1,
-      qualifyFrequency: 30,
-      isProtected: true,
-      authName: 'tg2sip-auth',
-      description: 'Системный абонент для интеграции с Telegram. Защищен от изменений.'
-    });
-
-    const endpointSections = sections.filter(s => s.properties.type === 'endpoint');
-
-    for (const ep of endpointSections) {
-      const ext = ep.name;
-      const authRef = ep.properties.auth || `${ext}-auth`;
-      const aorRef = ep.properties.aors || ext;
-
-      const authSection = sections.find(s => s.name === authRef && s.properties.type === 'auth');
-      const aorSection = sections.find(s => s.name === aorRef && s.properties.type === 'aor');
-
-      const password = authSection ? (authSection.properties.password || '') : '';
-      const username = authSection ? (authSection.properties.username || ext) : ext;
-      const qualify = aorSection && aorSection.properties.qualify_frequency !== undefined 
-        ? parseInt(aorSection.properties.qualify_frequency, 10) 
-        : 30;
-      const maxContacts = aorSection && aorSection.properties.max_contacts 
-        ? parseInt(aorSection.properties.max_contacts, 10) 
-        : 1;
-
-      let name = '';
-      if (ep.comments && ep.comments.length > 0) {
-        name = ep.comments.find(c => !c.startsWith('=')) || '';
-      }
-      if (!name && authSection && authSection.comments && authSection.comments.length > 0) {
-        name = authSection.comments.find(c => !c.startsWith('=')) || '';
-      }
-      if (!name) {
-        name = ext === '1001' ? 'Cisco SPA122 (1001)' : `Абонент ${ext}`;
-      }
-
-      subscribers.push({
-        id: ext,
-        extension: username,
-        name: name,
-        password: password,
-        context: ep.properties.context || 'internal',
-        maxContacts: maxContacts,
-        qualifyFrequency: qualify,
-        rtpTimeout: parseInt(ep.properties.rtp_timeout || '30', 10),
-        rtpTimeoutHold: parseInt(ep.properties.rtp_timeout_hold || '60', 10),
-        authName: authRef,
-        isProtected: false
-      });
-    }
-
-    return {
-      headerLines: headerLines.join('\n').trim(),
-      tg2sipRaw: tg2sipLines.join('\n').trim(),
-      subscribers: subscribers
-    };
-  }
-
-  saveSubscribers(updatedSubscribers) {
-    const current = this.parse();
-    let header = current.headerLines;
-    if (!header || header.length < 10) {
-      header = `[global]
-type=global
-user_agent=Asterisk-tg2sip
-
-; =========================
-; UDP transport
-; =========================
-
-[transport-udp]
-type=transport
-protocol=udp
-bind=0.0.0.0:${SIP_PORT}
-
-; Публичный IP VPS
-external_signaling_address=${SIP_HOST}
-external_media_address=${SIP_HOST}
-external_signaling_port = ${SIP_PORT}
-local_net=127.0.0.1/32`;
-    }
-
-    let tg2sipBlock = current.tg2sipRaw;
-    if (!tg2sipBlock || tg2sipBlock.length < 20) {
-      tg2sipBlock = `; =========================================================
-; tg2sip
-; =========================================================
-
-[tg2sip-auth]
-type=auth
-auth_type=userpass
-username=tg2sip
-password=Samshit100
-realm=*
-
-[tg2sip]
-type=aor
-contact=sip:127.0.0.1:5062
-max_contacts=1
-remove_existing=yes
-qualify_frequency=30
-
-[tg2sip]
-type=endpoint
-transport=transport-udp
-context=from-tg
-
-disallow=all
-allow=alaw
-allow=ulaw
-
-auth=tg2sip-auth
-aors=tg2sip
-
-direct_media=no
-rtp_symmetric=yes
-force_rport=yes
-rewrite_contact=yes
-
-rtp_timeout=30
-rtp_timeout_hold=60`;
-    }
-
-    const outputParts = [];
-    outputParts.push(header);
-    outputParts.push('\n');
-
-    const customSubs = updatedSubscribers.filter(s => s.id !== 'tg2sip' && s.extension !== 'tg2sip');
-
-    for (const sub of customSubs) {
-      const ext = String(sub.extension).trim();
-      const authName = sub.authName || (ext === '1001' ? 'cisco-auth' : `${ext}-auth`);
-      const nameComment = sub.name ? sub.name : `Абонент ${ext}`;
-      const qualify = sub.qualifyFrequency !== undefined ? sub.qualifyFrequency : 30;
-      const maxContacts = sub.maxContacts || 1;
-      const context = sub.context || 'internal';
-      const rtpTimeout = sub.rtpTimeout || 30;
-      const rtpTimeoutHold = sub.rtpTimeoutHold || 60;
-
-      const subBlock = `; =========================================================
-; ${nameComment}
-; =========================================================
-
-[${authName}]
-type=auth
-auth_type=userpass
-username=${ext}
-password=${sub.password}
-realm=*
-
-[${ext}]
-type=aor
-max_contacts=${maxContacts}
-remove_existing=yes
-qualify_frequency=${qualify}
-
-[${ext}]
-type=endpoint
-transport=transport-udp
-context=${context}
-
-disallow=all
-allow=alaw
-allow=ulaw
-
-auth=${authName}
-aors=${ext}
-
-direct_media=no
-rtp_symmetric=yes
-force_rport=yes
-rewrite_contact=yes
-
-rtp_timeout=${rtpTimeout}
-rtp_timeout_hold=${rtpTimeoutHold}
-`;
-      outputParts.push(subBlock);
-    }
-
-    outputParts.push(tg2sipBlock);
-    outputParts.push('\n');
-
-    const finalContent = outputParts.join('\n');
-
-    try {
-      if (fs.existsSync(this.filePath)) {
-        fs.writeFileSync(`${this.filePath}.bak`, fs.readFileSync(this.filePath, 'utf8'), 'utf8');
-      }
-    } catch (err) {
-      console.warn('[PJSIPConfigManager] Backup failed:', err.message);
-    }
-
-    // Direct write (required for Docker single-file bind mounts)
-    fs.writeFileSync(this.filePath, finalContent, 'utf8');
-    console.log(`[PJSIPConfigManager] Saved ${customSubs.length} subscribers to ${this.filePath}`);
-
-    return true;
-  }
-}
-
-const configManager = new PJSIPConfigManager(PJSIP_CONF_PATH);
 
 // ==========================================
 // Express Application & API
@@ -646,7 +460,8 @@ app.get('/api/auth/me', (req, res) => {
 // ------------------------------------------
 app.get('/api/subscribers', requireAuth, async (req, res) => {
   try {
-    const parsed = configManager.parse();
+    const rows = db.prepare('SELECT * FROM subscribers WHERE is_system = 0 ORDER BY CAST(extension AS INTEGER) ASC, extension ASC').all();
+
     let statuses = {};
     try {
       statuses = await ami.getEndpointsStatus();
@@ -654,20 +469,48 @@ app.get('/api/subscribers', requireAuth, async (req, res) => {
       console.warn('[API] Could not query AMI status:', e.message);
     }
 
-    const result = parsed.subscribers.map(sub => {
-      const st = statuses[sub.extension] || statuses[sub.id] || { online: false, state: 'Unavailable', contacts: [] };
-      return {
-        ...sub,
+    const subscribersList = [
+      // System subscriber tg2sip
+      {
+        id: 'tg2sip',
+        extension: 'tg2sip',
+        name: 'Telegram SIP Bridge (tg2sip)',
+        password: '••••••••',
+        context: 'from-tg',
+        maxContacts: 1,
+        qualifyFrequency: 30,
+        isProtected: true,
+        authName: 'tg2sip-auth',
         status: {
-          online: sub.isProtected ? true : st.online,
-          state: sub.isProtected ? 'Protected' : st.state,
-          contacts: st.contacts || []
-        }
-      };
-    });
+          online: true,
+          state: 'Protected',
+          contacts: statuses['tg2sip']?.contacts || []
+        },
+        description: 'Системный абонент для интеграции с Telegram. Защищен от изменений.'
+      },
+      ...rows.map(sub => {
+        const st = statuses[sub.extension] || { online: false, state: 'Unavailable', contacts: [] };
+        return {
+          id: String(sub.id),
+          extension: sub.extension,
+          name: sub.name || `Абонент ${sub.extension}`,
+          password: sub.password,
+          context: sub.context || 'internal',
+          maxContacts: sub.max_contacts || 1,
+          qualifyFrequency: sub.qualify_frequency !== null ? sub.qualify_frequency : 30,
+          authName: sub.extension === '1001' ? 'cisco-auth' : `${sub.extension}-auth`,
+          isProtected: false,
+          status: {
+            online: st.online,
+            state: st.state,
+            contacts: st.contacts || []
+          }
+        };
+      })
+    ];
 
     res.json({
-      subscribers: result,
+      subscribers: subscribersList,
       serverInfo: {
         domain: DOMAIN,
         sipHost: SIP_HOST,
@@ -675,13 +518,13 @@ app.get('/api/subscribers', requireAuth, async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка чтения конфигурации: ' + err.message });
+    res.status(500).json({ error: 'Ошибка чтения абонентов из базы данных: ' + err.message });
   }
 });
 
 app.post('/api/subscribers', requireAuth, async (req, res) => {
   try {
-    const { extension, name, password, maxContacts, qualifyFrequency } = req.body;
+    const { extension, name, password, maxContacts, qualifyFrequency, context } = req.body;
 
     const extStr = String(extension || '').trim();
     if (!extStr || !/^\d{3,6}$/.test(extStr)) {
@@ -692,34 +535,42 @@ app.post('/api/subscribers', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Имя tg2sip зарезервировано системой' });
     }
 
-    const parsed = configManager.parse();
-    if (parsed.subscribers.some(s => s.extension === extStr)) {
+    const existing = db.prepare('SELECT id FROM subscribers WHERE extension = ?').get(extStr);
+    if (existing) {
       return res.status(400).json({ error: `Абонент с номером ${extStr} уже существует` });
     }
 
-    const newSub = {
-      id: extStr,
+    const subName = name ? name.trim() : `Абонент ${extStr}`;
+    const subPassword = password ? String(password).trim() : `Pass${extStr}_${Math.random().toString(36).slice(-4)}`;
+    const subContext = context || 'internal';
+    const subQualify = qualifyFrequency !== undefined ? parseInt(qualifyFrequency, 10) : 30;
+    const subMaxContacts = maxContacts ? parseInt(maxContacts, 10) : 1;
+
+    const result = db.prepare(`
+      INSERT INTO subscribers (extension, name, password, context, qualify_frequency, max_contacts, is_system)
+      VALUES (?, ?, ?, ?, ?, ?, 0)
+    `).run(extStr, subName, subPassword, subContext, subQualify, subMaxContacts);
+
+    // Sync to config/pjsip_endpoints.conf
+    syncEndpointsFile();
+
+    // Trigger PJSIP reload via Asterisk AMI
+    const reloadResult = await ami.reloadPJSIP();
+
+    const createdSub = {
+      id: String(result.lastInsertRowid),
       extension: extStr,
-      name: name ? name.trim() : `Абонент ${extStr}`,
-      password: password ? String(password).trim() : `Pass${extStr}_${Math.random().toString(36).slice(-4)}`,
-      context: 'internal',
-      maxContacts: maxContacts ? parseInt(maxContacts, 10) : 1,
-      qualifyFrequency: qualifyFrequency !== undefined ? parseInt(qualifyFrequency, 10) : 30,
-      rtpTimeout: 30,
-      rtpTimeoutHold: 60,
-      authName: `${extStr}-auth`,
+      name: subName,
+      password: subPassword,
+      context: subContext,
+      maxContacts: subMaxContacts,
+      qualifyFrequency: subQualify,
       isProtected: false
     };
 
-    parsed.subscribers.push(newSub);
-    configManager.saveSubscribers(parsed.subscribers);
-
-    // Trigger PJSIP reload
-    const reloadResult = await ami.reloadPJSIP();
-
     res.json({
       success: true,
-      subscriber: newSub,
+      subscriber: createdSub,
       reloadResult: reloadResult
     });
   } catch (err) {
@@ -736,43 +587,52 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'tg2sip является системным абонентом и защищен от изменений' });
     }
 
-    const parsed = configManager.parse();
-    const subIdx = parsed.subscribers.findIndex(s => s.id === id || s.extension === id);
-
-    if (subIdx === -1) {
+    const sub = db.prepare('SELECT * FROM subscribers WHERE id = ? OR extension = ?').get(id, id);
+    if (!sub) {
       return res.status(404).json({ error: 'Абонент не найден' });
     }
 
-    const targetSub = parsed.subscribers[subIdx];
-
-    if (newExtension && newExtension !== targetSub.extension) {
+    let targetExt = sub.extension;
+    if (newExtension && newExtension !== sub.extension) {
       const extStr = String(newExtension).trim();
       if (!/^\d{3,6}$/.test(extStr)) {
         return res.status(400).json({ error: 'Новый номер должен состоять из 3-6 цифр' });
       }
-      if (parsed.subscribers.some(s => s.extension === extStr && s.id !== id)) {
+      const existing = db.prepare('SELECT id FROM subscribers WHERE extension = ? AND id != ?').get(extStr, sub.id);
+      if (existing) {
         return res.status(400).json({ error: `Абонент с номером ${extStr} уже существует` });
       }
-      targetSub.extension = extStr;
-      targetSub.id = extStr;
-      if (targetSub.authName === `${id}-auth`) {
-        targetSub.authName = `${extStr}-auth`;
-      }
+      targetExt = extStr;
     }
 
-    if (name !== undefined) targetSub.name = name.trim();
-    if (password !== undefined && String(password).trim() !== '') targetSub.password = String(password).trim();
-    if (maxContacts !== undefined) targetSub.maxContacts = parseInt(maxContacts, 10) || 1;
-    if (qualifyFrequency !== undefined) targetSub.qualifyFrequency = parseInt(qualifyFrequency, 10);
+    const updatedName = name !== undefined ? name.trim() : sub.name;
+    const updatedPassword = password !== undefined && String(password).trim() !== '' ? String(password).trim() : sub.password;
+    const updatedQualify = qualifyFrequency !== undefined ? parseInt(qualifyFrequency, 10) : sub.qualify_frequency;
+    const updatedMaxContacts = maxContacts !== undefined ? parseInt(maxContacts, 10) : sub.max_contacts;
 
-    configManager.saveSubscribers(parsed.subscribers);
+    db.prepare(`
+      UPDATE subscribers
+      SET extension = ?, name = ?, password = ?, qualify_frequency = ?, max_contacts = ?
+      WHERE id = ?
+    `).run(targetExt, updatedName, updatedPassword, updatedQualify, updatedMaxContacts, sub.id);
 
-    // Trigger PJSIP reload
+    // Sync to config/pjsip_endpoints.conf
+    syncEndpointsFile();
+
+    // Trigger PJSIP reload via Asterisk AMI
     const reloadResult = await ami.reloadPJSIP();
 
     res.json({
       success: true,
-      subscriber: targetSub,
+      subscriber: {
+        id: String(sub.id),
+        extension: targetExt,
+        name: updatedName,
+        password: updatedPassword,
+        maxContacts: updatedMaxContacts,
+        qualifyFrequency: updatedQualify,
+        isProtected: false
+      },
       reloadResult: reloadResult
     });
   } catch (err) {
@@ -788,22 +648,22 @@ app.delete('/api/subscribers/:id', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'tg2sip является системным абонентом и не может быть удален' });
     }
 
-    const parsed = configManager.parse();
-    const initialLen = parsed.subscribers.length;
-    parsed.subscribers = parsed.subscribers.filter(s => s.id !== id && s.extension !== id);
-
-    if (parsed.subscribers.length === initialLen) {
+    const sub = db.prepare('SELECT * FROM subscribers WHERE id = ? OR extension = ?').get(id, id);
+    if (!sub) {
       return res.status(404).json({ error: 'Абонент не найден' });
     }
 
-    configManager.saveSubscribers(parsed.subscribers);
+    db.prepare('DELETE FROM subscribers WHERE id = ?').run(sub.id);
 
-    // Trigger PJSIP reload
+    // Sync to config/pjsip_endpoints.conf
+    syncEndpointsFile();
+
+    // Trigger PJSIP reload via Asterisk AMI
     const reloadResult = await ami.reloadPJSIP();
 
     res.json({
       success: true,
-      message: `Абонент ${id} успешно удален`,
+      message: `Абонент ${sub.extension} успешно удален`,
       reloadResult: reloadResult
     });
   } catch (err) {
@@ -813,6 +673,7 @@ app.delete('/api/subscribers/:id', requireAuth, async (req, res) => {
 
 app.post('/api/reload', requireAuth, async (req, res) => {
   try {
+    syncEndpointsFile();
     const result = await ami.reloadPJSIP();
     res.json(result);
   } catch (err) {
