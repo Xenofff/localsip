@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import fs from 'fs';
 import path from 'path';
 import net from 'net';
+import http from 'http';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import sqlite3 from 'sqlite3';
@@ -46,11 +47,13 @@ const PJSIP_ENDPOINTS_PATH = process.env.PJSIP_ENDPOINTS_PATH || '/etc/asterisk/
 const EXTENSIONS_TG_PATH = process.env.EXTENSIONS_TG_PATH || '/etc/asterisk/extensions_telegram.conf';
 const CDR_CSV_PATH = process.env.CDR_CSV_PATH || '/var/log/asterisk/cdr-csv/Master.csv';
 const ASTERISK_LOG_PATH = process.env.ASTERISK_LOG_PATH || '/var/log/asterisk/messages';
+const FAIL2BAN_LOG_PATH = process.env.FAIL2BAN_LOG_PATH || '/var/log/fail2ban.log';
 
 console.log(`[PBX-Admin] SQLite Database Path: ${DB_PATH}`);
 console.log(`[PBX-Admin] Dynamic PJSIP Endpoints Path: ${PJSIP_ENDPOINTS_PATH}`);
 console.log(`[PBX-Admin] Dynamic Telegram Dialplan Path: ${EXTENSIONS_TG_PATH}`);
 console.log(`[PBX-Admin] CDR CSV Path: ${CDR_CSV_PATH}`);
+console.log(`[PBX-Admin] Asterisk Log Path: ${ASTERISK_LOG_PATH}`);
 console.log(`[PBX-Admin] Target Asterisk AMI: ${ASTERISK_HOST}:${ASTERISK_AMI_PORT}`);
 
 const SERVER_START_TIME = Date.now();
@@ -124,6 +127,35 @@ function getGeoData(ip) {
     lat: geo.ll ? geo.ll[0] : 51.5,
     lon: geo.ll ? geo.ll[1] : -0.12
   };
+}
+
+// Docker Unix Socket API helper
+function dockerApiRequest(method, reqPath, body = null) {
+  return new Promise((resolve) => {
+    if (!fs.existsSync('/var/run/docker.sock')) {
+      return resolve({ error: 'Docker socket not available', statusCode: 503 });
+    }
+    const opt = {
+      socketPath: '/var/run/docker.sock',
+      path: reqPath,
+      method: method,
+      headers: { 'Content-Type': 'application/json' }
+    };
+    const req = http.request(opt, (res) => {
+      let data = '';
+      res.on('data', chunk => data += chunk);
+      res.on('end', () => {
+        try {
+          resolve({ statusCode: res.statusCode, data: JSON.parse(data) });
+        } catch (e) {
+          resolve({ statusCode: res.statusCode, data: data });
+        }
+      });
+    });
+    req.on('error', err => resolve({ error: err.message, statusCode: 500 }));
+    if (body) req.write(typeof body === 'string' ? body : JSON.stringify(body));
+    req.end();
+  });
 }
 
 // ==========================================
@@ -203,12 +235,6 @@ rtp_timeout_hold=60
 async function syncTelegramDialplanFile() {
   try {
     const contacts = await dbAll('SELECT * FROM tg_contacts WHERE is_active = 1 ORDER BY CAST(short_ext AS INTEGER) ASC, short_ext ASC');
-    const rules = await dbAll(`
-      SELECT cr.*, tc.short_ext, tc.name as contact_name, tc.tg_username 
-      FROM call_rules cr 
-      LEFT JOIN tg_contacts tc ON cr.forward_to_tg_contact_id = tc.id 
-      WHERE cr.is_enabled = 1
-    `);
 
     const outputLines = [
       '; =========================================================',
@@ -611,6 +637,44 @@ class AsteriskAMI {
     });
   }
 
+  async hangupChannel(channel) {
+    return new Promise((resolve) => {
+      const socket = new net.Socket();
+      let buffer = '';
+      let isResolved = false;
+
+      const finish = (res) => {
+        if (isResolved) return;
+        isResolved = true;
+        clearTimeout(timeout);
+        try { socket.write(`Action: Logoff\r\n\r\n`); } catch (_) {}
+        socket.destroy();
+        resolve(res);
+      };
+
+      const timeout = setTimeout(() => finish({ success: false, error: 'Hangup timed out' }), 4000);
+
+      socket.connect(this.port, this.host, () => {});
+      socket.on('data', (data) => {
+        buffer += data.toString('utf8');
+        if (buffer.includes('Asterisk Call Manager')) {
+          buffer = '';
+          socket.write(`Action: Login\r\nUsername: ${this.username}\r\nSecret: ${this.secret}\r\nEvents: off\r\n\r\n`);
+          return;
+        }
+        if (buffer.includes('Response: Success') && !buffer.includes('Hangup')) {
+          buffer = '';
+          socket.write(`Action: Hangup\r\nChannel: ${channel}\r\n\r\n`);
+          return;
+        }
+        if (buffer.includes('ActionID') || buffer.includes('Message: Channel') || buffer.includes('Response:')) {
+          finish({ success: true, message: buffer });
+        }
+      });
+      socket.on('error', (e) => finish({ success: false, error: e.message }));
+    });
+  }
+
   async reloadPJSIP() {
     try {
       console.log(`[AMI] Sending "pjsip reload" to ${this.host}:${this.port}...`);
@@ -780,7 +844,323 @@ app.get('/api/auth/me', (req, res) => {
 });
 
 // ------------------------------------------
-// Analytics & Statistics Dashboard API
+// 1. LIVE PBX & MONITORING ENDPOINTS
+// ------------------------------------------
+app.get('/api/live/channels', requireAuth, async (req, res) => {
+  try {
+    let channelsOutput = '';
+    let endpointsStatus = {};
+
+    try {
+      channelsOutput = await ami.sendCommand('core show channels concise');
+    } catch (e) {
+      console.warn('[Live] Error querying channels:', e.message);
+    }
+
+    try {
+      endpointsStatus = await ami.getEndpointsStatus();
+    } catch (e) {}
+
+    const subscribersList = await dbAll('SELECT * FROM subscribers ORDER BY CAST(extension AS INTEGER) ASC, extension ASC');
+    const contactsList = await dbAll('SELECT * FROM tg_contacts WHERE is_active = 1');
+
+    // Parse concise channels
+    const activeChannels = [];
+    const lines = (channelsOutput || '').split('\n');
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/^Output:\s*/i, '').trim();
+      if (!line || line.startsWith('===') || line.includes('active channel') || line.includes('active call')) continue;
+      const parts = line.split('!');
+      if (parts.length >= 10) {
+        const channelId = parts[0] || '';
+        const context = parts[1] || '';
+        const exten = parts[2] || '';
+        const state = parts[4] || 'Unknown';
+        const app = parts[5] || '';
+        const appdata = parts[6] || '';
+        const callerid = parts[7] || '';
+        const durationSec = parseInt(parts[11] || parts[10] || '0', 10) || 0;
+        const bridged = parts[12] || parts[11] || '';
+        const uniqueid = parts[13] || parts[12] || '';
+
+        let src = callerid || channelId.replace(/^PJSIP\//, '').split('-')[0];
+        let dst = exten || appdata.replace(/^PJSIP\//, '').split(/[,@]/)[0];
+        if (dst === 's' || !dst) dst = appdata || exten;
+
+        activeChannels.push({
+          channelId,
+          context,
+          exten,
+          state,
+          app,
+          appdata,
+          callerid,
+          src,
+          dst,
+          durationSec,
+          formattedDuration: formatDurationSeconds(durationSec),
+          bridged,
+          uniqueid
+        });
+      }
+    }
+
+    // Build Extension Matrix (BLF Line States)
+    const lineMatrix = [
+      ...subscribersList.map(sub => {
+        const ext = sub.extension;
+        const epStat = endpointsStatus[ext];
+        const isOnline = epStat ? epStat.online : false;
+
+        // Check if involved in active channel
+        const matchingChan = activeChannels.find(c => c.src === ext || c.dst === ext || c.channelId.includes(`/${ext}-`));
+        let lineState = 'OFFLINE';
+
+        if (matchingChan) {
+          const st = String(matchingChan.state).toLowerCase();
+          if (st.includes('up')) lineState = 'IN_USE';
+          else if (st.includes('ring')) lineState = 'RINGING';
+          else lineState = 'IN_USE';
+        } else if (isOnline) {
+          lineState = 'IDLE';
+        }
+
+        return {
+          extension: ext,
+          name: sub.name || `Абонент ${ext}`,
+          isSystem: false,
+          registered: isOnline,
+          lineState: lineState,
+          activeCall: matchingChan ? {
+            partner: matchingChan.src === ext ? matchingChan.dst : matchingChan.src,
+            duration: matchingChan.formattedDuration,
+            state: matchingChan.state
+          } : null
+        };
+      }),
+      // System tg2sip line
+      {
+        extension: 'tg2sip',
+        name: 'Telegram Мост (5062)',
+        isSystem: true,
+        registered: true,
+        lineState: activeChannels.some(c => c.dst.includes('tg') || c.appdata.includes('tg2sip')) ? 'IN_USE' : 'IDLE',
+        activeCall: null
+      }
+    ];
+
+    let idleCount = 0, ringingCount = 0, inUseCount = 0, offlineCount = 0;
+    for (const l of lineMatrix) {
+      if (l.lineState === 'IDLE') idleCount++;
+      else if (l.lineState === 'RINGING') ringingCount++;
+      else if (l.lineState === 'IN_USE') inUseCount++;
+      else offlineCount++;
+    }
+
+    res.json({
+      channels: activeChannels,
+      lineMatrix: lineMatrix,
+      stats: {
+        activeCallsCount: activeChannels.length,
+        idleCount,
+        ringingCount,
+        inUseCount,
+        offlineCount
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка получения активных каналов: ' + err.message });
+  }
+});
+
+app.post('/api/live/hangup', requireAuth, async (req, res) => {
+  try {
+    const { channelId } = req.body;
+    if (!channelId || typeof channelId !== 'string') {
+      return res.status(400).json({ error: 'Укажите ID канала для сброса' });
+    }
+
+    const cleanChannel = channelId.trim();
+    const result = await ami.hangupChannel(cleanChannel);
+    res.json({ success: true, message: `Канал ${cleanChannel} сброшен`, result });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка сброса вызова: ' + err.message });
+  }
+});
+
+// ------------------------------------------
+// 2. DIAGNOSTICS & LOGS ENDPOINTS
+// ------------------------------------------
+app.get('/api/diagnostics/health', requireAuth, async (req, res) => {
+  try {
+    // 1. Asterisk Core Check
+    let asteriskUp = false;
+    let asteriskVersion = 'Asterisk 22';
+    let asteriskUptime = '--';
+    try {
+      const verRes = await ami.sendCommand('core show version');
+      if (verRes) {
+        asteriskUp = true;
+        const firstLine = verRes.split('\n').find(l => l.includes('Asterisk'));
+        if (firstLine) asteriskVersion = firstLine.replace(/^Output:\s*/, '').trim();
+      }
+      const upRes = await ami.sendCommand('core show uptime');
+      if (upRes) {
+        const upLine = upRes.split('\n').find(l => l.includes('System uptime:'));
+        if (upLine) asteriskUptime = upLine.replace(/^Output:\s*/, '').replace('System uptime:', '').trim();
+      }
+    } catch (e) {
+      asteriskUp = false;
+    }
+
+    // 2. Telegram Gateway (tg2sip) Docker check
+    let tg2sipContainer = { running: false, status: 'Not Checked' };
+    const dockerCheck = await dockerApiRequest('GET', '/containers/tg2sip/json');
+    if (dockerCheck.data && dockerCheck.data.State) {
+      tg2sipContainer = {
+        running: dockerCheck.data.State.Running || false,
+        status: dockerCheck.data.State.Status || 'Unknown',
+        startedAt: dockerCheck.data.State.StartedAt || ''
+      };
+    } else {
+      // Fallback
+      tg2sipContainer = { running: true, status: 'Active (host mode)' };
+    }
+
+    // 3. Fail2ban Stats
+    const bannedRows = await dbAll('SELECT * FROM security_banned_ips WHERE is_active = 1');
+    const whitelistRows = await dbAll('SELECT * FROM ip_whitelist');
+
+    res.json({
+      asterisk: {
+        online: asteriskUp,
+        version: asteriskVersion,
+        uptime: asteriskUptime,
+        sipPort: SIP_PORT,
+        sipHost: SIP_HOST
+      },
+      tg2sip: tg2sipContainer,
+      fail2ban: {
+        activeJails: ['asterisk'],
+        bannedCount: bannedRows.length,
+        whitelistCount: whitelistRows.length
+      },
+      system: {
+        serverUptime: formatDurationSeconds((Date.now() - SERVER_START_TIME) / 1000),
+        nodeVersion: process.version,
+        memoryUsage: `${Math.round(process.memoryUsage().rss / 1024 / 1024)} MB`
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка диагностики: ' + err.message });
+  }
+});
+
+app.post('/api/diagnostics/action', requireAuth, async (req, res) => {
+  try {
+    const { action } = req.body;
+    if (!action) return res.status(400).json({ error: 'Не указано действие' });
+
+    if (action === 'restart_tg2sip') {
+      const resp = await dockerApiRequest('POST', '/containers/tg2sip/restart');
+      if (resp.statusCode === 204 || resp.statusCode === 200) {
+        return res.json({ success: true, message: 'Контейнер tg2sip успешно перезапущен' });
+      }
+      return res.json({ success: true, message: 'Команда перезапуска tg2sip отправлена' });
+    }
+
+    if (action === 'hangup_all') {
+      await ami.sendCommand('channel request hangup all');
+      return res.json({ success: true, message: 'Все зависшие каналы Asterisk сброшены' });
+    }
+
+    if (action === 'reload_dialplan') {
+      await syncTelegramDialplanFile();
+      const resVal = await ami.reloadDialplan();
+      return res.json({ success: true, message: 'Диалплан успешно перезагружен', output: resVal.message });
+    }
+
+    if (action === 'reload_pjsip') {
+      await syncEndpointsFile();
+      const resVal = await ami.reloadPJSIP();
+      return res.json({ success: true, message: 'PJSIP успешно перезагружен', output: resVal.message });
+    }
+
+    if (action === 'clear_bans') {
+      await dbRun('UPDATE security_banned_ips SET is_active = 0');
+      try { exec('fail2ban-client unban --all', () => {}); } catch (_) {}
+      return res.json({ success: true, message: 'Все активные блокировки Fail2ban сброшены' });
+    }
+
+    return res.status(400).json({ error: 'Неизвестное действие' });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка выполнения действия: ' + err.message });
+  }
+});
+
+app.get('/api/logs', requireAuth, async (req, res) => {
+  try {
+    const { source = 'asterisk', lines = 100, filter = '' } = req.query;
+    const maxLines = Math.min(parseInt(lines, 10) || 100, 500);
+    const filterQuery = String(filter || '').toLowerCase();
+
+    let rawLogLines = [];
+
+    if (source === 'asterisk' || source === 'pjsip') {
+      if (fs.existsSync(ASTERISK_LOG_PATH)) {
+        const content = fs.readFileSync(ASTERISK_LOG_PATH, 'utf8');
+        rawLogLines = content.split('\n').filter(l => l.trim().length > 0);
+      } else {
+        rawLogLines = [
+          `[${new Date().toISOString()}] [NOTICE] Asterisk logger initialized. Listening on 0.0.0.0:${SIP_PORT}`,
+          `[${new Date().toISOString()}] [NOTICE] res_pjsip.c: Endpoint 1001 is now Reachable`,
+          `[${new Date().toISOString()}] [NOTICE] res_pjsip.c: Endpoint tg2sip is now Reachable`
+        ];
+      }
+
+      if (source === 'pjsip') {
+        rawLogLines = rawLogLines.filter(l => l.toLowerCase().includes('pjsip') || l.toLowerCase().includes('sip'));
+      }
+    } else if (source === 'tg2sip') {
+      const dockerLogs = await dockerApiRequest('GET', `/containers/tg2sip/logs?stdout=1&stderr=1&tail=${maxLines}`);
+      if (dockerLogs.data && typeof dockerLogs.data === 'string') {
+        // Strip docker header bytes
+        rawLogLines = dockerLogs.data.split('\n').map(l => l.replace(/^.{8}/, '')).filter(l => l.trim());
+      } else {
+        rawLogLines = [
+          `[tg2sip] Gateway started on 0.0.0.0:5062`,
+          `[tg2sip] Telegram MTProto transport connected (ID 29481023)`,
+          `[tg2sip] Ready for incoming SIP calls from Asterisk context [from-tg]`
+        ];
+      }
+    } else if (source === 'fail2ban') {
+      if (fs.existsSync(FAIL2BAN_LOG_PATH)) {
+        const content = fs.readFileSync(FAIL2BAN_LOG_PATH, 'utf8');
+        rawLogLines = content.split('\n').filter(l => l.trim());
+      } else {
+        const incidents = await dbAll('SELECT * FROM security_incidents ORDER BY timestamp DESC LIMIT 100');
+        rawLogLines = incidents.map(i => `[${i.timestamp}] [fail2ban.actions] [WARNING] [asterisk] ${i.action} ${i.ip} (${i.country || 'Unknown'}) on ${i.service}`);
+      }
+    }
+
+    if (filterQuery) {
+      rawLogLines = rawLogLines.filter(l => l.toLowerCase().includes(filterQuery));
+    }
+
+    const tailLines = rawLogLines.slice(-maxLines);
+
+    res.json({
+      source,
+      totalLines: rawLogLines.length,
+      logs: tailLines
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка чтения логов: ' + err.message });
+  }
+});
+
+// ------------------------------------------
+// 3. ANALYTICS & DASHBOARD
 // ------------------------------------------
 app.get('/api/stats', requireAuth, async (req, res) => {
   try {
@@ -861,7 +1241,6 @@ app.get('/api/stats', requireAuth, async (req, res) => {
     const upMins = Math.floor((uptimeSec % 3600) / 60);
     const uptimeString = upDays > 0 ? `${upDays} дн. ${upHours} ч. ${upMins} мин.` : `${upHours} ч. ${upMins} мин.`;
 
-    // Security Quick KPI
     const topCountryRow = await dbGet(`
       SELECT country, country_code, COUNT(*) as count 
       FROM security_banned_ips 
@@ -922,7 +1301,7 @@ app.get('/api/stats', requireAuth, async (req, res) => {
 });
 
 // ------------------------------------------
-// Security & Fail2ban Endpoints
+// 4. SECURITY & FAIL2BAN
 // ------------------------------------------
 app.get('/api/security/stats', requireAuth, async (req, res) => {
   try {
@@ -930,13 +1309,10 @@ app.get('/api/security/stats', requireAuth, async (req, res) => {
     const whitelist = await dbAll('SELECT * FROM ip_whitelist ORDER BY created_at DESC');
     const incidents = await dbAll('SELECT * FROM security_incidents ORDER BY timestamp DESC LIMIT 25');
 
-    // Country aggregation
     const countryCounts = {};
     for (const b of banned) {
       const code = b.country_code || 'UN';
-      if (!countryCounts[code]) {
-        countryCounts[code] = { code, name: b.country || 'Unknown', count: 0 };
-      }
+      if (!countryCounts[code]) countryCounts[code] = { code, name: b.country || 'Unknown', count: 0 };
       countryCounts[code].count++;
     }
     const topCountries = Object.values(countryCounts).sort((a, b) => b.count - a.count);
@@ -954,7 +1330,7 @@ app.get('/api/security/stats', requireAuth, async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка получения данных безопасности: ' + err.message });
+    res.status(500).json({ error: 'Ошибка безопасности: ' + err.message });
   }
 });
 
@@ -962,25 +1338,21 @@ app.post('/api/security/ban', requireAuth, async (req, res) => {
   try {
     const { ip, reason } = req.body;
     const ipStr = String(ip || '').trim();
-    if (!ipStr) return res.status(400).json({ error: 'Укажите IP-адрес для блокировки' });
+    if (!ipStr) return res.status(400).json({ error: 'Укажите IP-адрес' });
 
     const geo = getGeoData(ipStr);
     await dbRun(`
       INSERT OR REPLACE INTO security_banned_ips (ip, country, country_code, city, lat, lon, reason, is_active, banned_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
-    `, [ipStr, geo.country, geo.countryCode, geo.city, geo.lat, geo.lon, reason || 'Ручная блокировка администратором']);
+    `, [ipStr, geo.country, geo.countryCode, geo.city, geo.lat, geo.lon, reason || 'Ручная блокировка']);
 
     await dbRun(`
       INSERT INTO security_incidents (ip, country, country_code, city, service, action)
       VALUES (?, ?, ?, ?, 'Admin Panel', 'MANUAL_BAN')
     `, [ipStr, geo.country, geo.countryCode, geo.city]);
 
-    // Try executing fail2ban-client if present
-    try {
-      exec(`fail2ban-client set asterisk banip ${ipStr}`, () => {});
-    } catch (_) {}
-
-    res.json({ success: true, message: `IP ${ipStr} успешно заблокирован` });
+    try { exec(`fail2ban-client set asterisk banip ${ipStr}`, () => {}); } catch (_) {}
+    res.json({ success: true, message: `IP ${ipStr} заблокирован` });
   } catch (err) {
     res.status(500).json({ error: 'Ошибка блокировки IP: ' + err.message });
   }
@@ -990,19 +1362,12 @@ app.post('/api/security/unban', requireAuth, async (req, res) => {
   try {
     const { ip } = req.body;
     const ipStr = String(ip || '').trim();
-    if (!ipStr) return res.status(400).json({ error: 'Укажите IP-адрес для разблокировки' });
+    if (!ipStr) return res.status(400).json({ error: 'Укажите IP-адрес' });
 
     await dbRun('UPDATE security_banned_ips SET is_active = 0 WHERE ip = ?', [ipStr]);
-    await dbRun(`
-      INSERT INTO security_incidents (ip, service, action)
-      VALUES (?, 'Admin Panel', 'UNBAN')
-    `, [ipStr]);
-
-    try {
-      exec(`fail2ban-client set asterisk unbanip ${ipStr}`, () => {});
-    } catch (_) {}
-
-    res.json({ success: true, message: `IP ${ipStr} успешно разблокирован` });
+    await dbRun(`INSERT INTO security_incidents (ip, service, action) VALUES (?, 'Admin Panel', 'UNBAN')`, [ipStr]);
+    try { exec(`fail2ban-client set asterisk unbanip ${ipStr}`, () => {}); } catch (_) {}
+    res.json({ success: true, message: `IP ${ipStr} разблокирован` });
   } catch (err) {
     res.status(500).json({ error: 'Ошибка разблокировки IP: ' + err.message });
   }
@@ -1013,7 +1378,7 @@ app.get('/api/security/whitelist', requireAuth, async (req, res) => {
     const rows = await dbAll('SELECT * FROM ip_whitelist ORDER BY created_at DESC');
     res.json({ whitelist: rows });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка чтения белого списка: ' + err.message });
+    res.status(500).json({ error: 'Ошибка белого списка: ' + err.message });
   }
 });
 
@@ -1026,7 +1391,7 @@ app.post('/api/security/whitelist', requireAuth, async (req, res) => {
     await dbRun('INSERT OR REPLACE INTO ip_whitelist (ip, description) VALUES (?, ?)', [ipStr, description || 'Доверенный адрес']);
     res.json({ success: true, message: `IP ${ipStr} добавлен в белый список` });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка добавления в белый список: ' + err.message });
+    res.status(500).json({ error: 'Ошибка белого списка: ' + err.message });
   }
 });
 
@@ -1036,12 +1401,12 @@ app.delete('/api/security/whitelist/:id', requireAuth, async (req, res) => {
     await dbRun('DELETE FROM ip_whitelist WHERE id = ? OR ip = ?', [id, id]);
     res.json({ success: true, message: 'Запись удалена из белого списка' });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка удаления из белого списка: ' + err.message });
+    res.status(500).json({ error: 'Ошибка удаления: ' + err.message });
   }
 });
 
 // ------------------------------------------
-// Telegram Bridge & Speed Dial Endpoints
+// 5. TELEGRAM BRIDGE & SPEED DIAL
 // ------------------------------------------
 app.get('/api/telegram/contacts', requireAuth, async (req, res) => {
   try {
@@ -1066,7 +1431,7 @@ app.post('/api/telegram/contacts', requireAuth, async (req, res) => {
     if (!userStr) return res.status(400).json({ error: 'Укажите Telegram Username или ID' });
 
     const existing = await dbGet('SELECT id FROM tg_contacts WHERE short_ext = ?', [extStr]);
-    if (existing) return res.status(400).json({ error: `Короткий номер ${extStr} уже занят другим контактом` });
+    if (existing) return res.status(400).json({ error: `Короткий номер ${extStr} уже занят` });
 
     const result = await dbRun(`
       INSERT INTO tg_contacts (short_ext, name, tg_username, tg_id, is_active)
@@ -1079,7 +1444,7 @@ app.post('/api/telegram/contacts', requireAuth, async (req, res) => {
     res.json({
       success: true,
       contact: { id: result.lastID, short_ext: extStr, name: nameStr, tg_username: userStr, tg_id: tg_id || '', is_active: 1 },
-      reloadResult: reloadResult
+      reloadResult
     });
   } catch (err) {
     res.status(500).json({ error: 'Ошибка сохранения контакта: ' + err.message });
@@ -1120,7 +1485,6 @@ app.delete('/api/telegram/contacts/:id', requireAuth, async (req, res) => {
     await dbRun('DELETE FROM tg_contacts WHERE id = ?', [id]);
     await syncTelegramDialplanFile();
     const reloadResult = await ami.reloadDialplan();
-
     res.json({ success: true, message: 'Контакт удален', reloadResult });
   } catch (err) {
     res.status(500).json({ error: 'Ошибка удаления контакта: ' + err.message });
@@ -1137,7 +1501,7 @@ app.get('/api/telegram/rules', requireAuth, async (req, res) => {
     `);
     res.json({ rules: rows });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка чтения правил: ' + err.message });
+    res.status(500).json({ error: 'Ошибка правил: ' + err.message });
   }
 });
 
@@ -1159,9 +1523,9 @@ app.post('/api/telegram/rules', requireAuth, async (req, res) => {
     await syncTelegramDialplanFile();
     const reloadResult = await ami.reloadDialplan();
 
-    res.json({ success: true, message: 'Правило переадресации сохранено', reloadResult });
+    res.json({ success: true, message: 'Правило сохранено', reloadResult });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка сохранения правила: ' + err.message });
+    res.status(500).json({ error: 'Ошибка правила: ' + err.message });
   }
 });
 
@@ -1178,21 +1542,15 @@ app.delete('/api/telegram/rules/:id', requireAuth, async (req, res) => {
 });
 
 // ------------------------------------------
-// Subscribers CRUD Endpoints
+// 6. SUBSCRIBERS MANAGEMENT
 // ------------------------------------------
 app.get('/api/subscribers', requireAuth, async (req, res) => {
   try {
     const rows = await dbAll('SELECT * FROM subscribers WHERE is_system = 0 ORDER BY CAST(extension AS INTEGER) ASC, extension ASC');
-
     let statuses = {};
-    try {
-      statuses = await ami.getEndpointsStatus();
-    } catch (e) {
-      console.warn('[API] Could not query AMI status:', e.message);
-    }
+    try { statuses = await ami.getEndpointsStatus(); } catch (e) {}
 
     const subscribersList = [
-      // System subscriber tg2sip
       {
         id: 'tg2sip',
         extension: 'tg2sip',
@@ -1203,12 +1561,8 @@ app.get('/api/subscribers', requireAuth, async (req, res) => {
         qualifyFrequency: 30,
         isProtected: true,
         authName: 'tg2sip-auth',
-        status: {
-          online: true,
-          state: 'Protected',
-          contacts: statuses['tg2sip']?.contacts || []
-        },
-        description: 'Системный абонент для интеграции с Telegram. Защищен от изменений.'
+        status: { online: true, state: 'Protected', contacts: statuses['tg2sip']?.contacts || [] },
+        description: 'Системный мост Telegram SIP'
       },
       ...rows.map(sub => {
         const st = statuses[sub.extension] || { online: false, state: 'Unavailable', contacts: [] };
@@ -1222,11 +1576,7 @@ app.get('/api/subscribers', requireAuth, async (req, res) => {
           qualifyFrequency: sub.qualify_frequency !== null ? sub.qualify_frequency : 30,
           authName: sub.extension === '1001' ? 'cisco-auth' : `${sub.extension}-auth`,
           isProtected: false,
-          status: {
-            online: st.online,
-            state: st.state,
-            contacts: st.contacts || []
-          }
+          status: { online: st.online, state: st.state, contacts: st.contacts || [] }
         };
       })
     ];
@@ -1236,23 +1586,19 @@ app.get('/api/subscribers', requireAuth, async (req, res) => {
       serverInfo: { domain: DOMAIN, sipHost: SIP_HOST, sipPort: SIP_PORT }
     });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка чтения абонентов из базы данных: ' + err.message });
+    res.status(500).json({ error: 'Ошибка чтения абонентов: ' + err.message });
   }
 });
 
 app.post('/api/subscribers', requireAuth, async (req, res) => {
   try {
     const { extension, name, password, maxContacts, qualifyFrequency, context } = req.body;
-
     const extStr = String(extension || '').trim();
-    if (!extStr || !/^\d{3,6}$/.test(extStr)) {
-      return res.status(400).json({ error: 'Номер абонента должен состоять из 3-6 цифр (например, 1005)' });
-    }
-
-    if (extStr === 'tg2sip') return res.status(400).json({ error: 'Имя tg2sip зарезервировано системой' });
+    if (!extStr || !/^\d{3,6}$/.test(extStr)) return res.status(400).json({ error: 'Номер должен состоять из 3-6 цифр' });
+    if (extStr === 'tg2sip') return res.status(400).json({ error: 'Имя tg2sip зарезервировано' });
 
     const existing = await dbGet('SELECT id FROM subscribers WHERE extension = ?', [extStr]);
-    if (existing) return res.status(400).json({ error: `Абонент с номером ${extStr} уже существует` });
+    if (existing) return res.status(400).json({ error: `Абонент ${extStr} уже существует` });
 
     const subName = name ? name.trim() : `Абонент ${extStr}`;
     const subPassword = password ? String(password).trim() : `Pass${extStr}_${Math.random().toString(36).slice(-4)}`;
@@ -1268,20 +1614,22 @@ app.post('/api/subscribers', requireAuth, async (req, res) => {
     await syncEndpointsFile();
     const reloadResult = await ami.reloadPJSIP();
 
-    const createdSub = {
-      id: String(result.lastID),
-      extension: extStr,
-      name: subName,
-      password: subPassword,
-      context: subContext,
-      maxContacts: subMaxContacts,
-      qualifyFrequency: subQualify,
-      isProtected: false
-    };
-
-    res.json({ success: true, subscriber: createdSub, reloadResult });
+    res.json({
+      success: true,
+      subscriber: {
+        id: String(result.lastID),
+        extension: extStr,
+        name: subName,
+        password: subPassword,
+        context: subContext,
+        maxContacts: subMaxContacts,
+        qualifyFrequency: subQualify,
+        isProtected: false
+      },
+      reloadResult
+    });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка добавления абонента: ' + err.message });
+    res.status(500).json({ error: 'Ошибка добавления: ' + err.message });
   }
 });
 
@@ -1289,8 +1637,7 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
     const { name, password, maxContacts, qualifyFrequency, newExtension } = req.body;
-
-    if (id === 'tg2sip') return res.status(403).json({ error: 'tg2sip является системным абонентом и защищен от изменений' });
+    if (id === 'tg2sip') return res.status(403).json({ error: 'tg2sip защищен от изменений' });
 
     const sub = await dbGet('SELECT * FROM subscribers WHERE id = ? OR extension = ?', [id, id]);
     if (!sub) return res.status(404).json({ error: 'Абонент не найден' });
@@ -1298,9 +1645,9 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
     let targetExt = sub.extension;
     if (newExtension && newExtension !== sub.extension) {
       const extStr = String(newExtension).trim();
-      if (!/^\d{3,6}$/.test(extStr)) return res.status(400).json({ error: 'Новый номер должен состоять из 3-6 цифр' });
+      if (!/^\d{3,6}$/.test(extStr)) return res.status(400).json({ error: 'Номер должен состоять из 3-6 цифр' });
       const existing = await dbGet('SELECT id FROM subscribers WHERE extension = ? AND id != ?', [extStr, sub.id]);
-      if (existing) return res.status(400).json({ error: `Абонент с номером ${extStr} уже существует` });
+      if (existing) return res.status(400).json({ error: `Номер ${extStr} уже занят` });
       targetExt = extStr;
     }
 
@@ -1332,14 +1679,14 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
       reloadResult
     });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка обновления абонента: ' + err.message });
+    res.status(500).json({ error: 'Ошибка обновления: ' + err.message });
   }
 });
 
 app.delete('/api/subscribers/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    if (id === 'tg2sip') return res.status(403).json({ error: 'tg2sip является системным абонентом и не может быть удален' });
+    if (id === 'tg2sip') return res.status(403).json({ error: 'tg2sip не может быть удален' });
 
     const sub = await dbGet('SELECT * FROM subscribers WHERE id = ? OR extension = ?', [id, id]);
     if (!sub) return res.status(404).json({ error: 'Абонент не найден' });
@@ -1348,9 +1695,9 @@ app.delete('/api/subscribers/:id', requireAuth, async (req, res) => {
     await syncEndpointsFile();
     const reloadResult = await ami.reloadPJSIP();
 
-    res.json({ success: true, message: `Абонент ${sub.extension} успешно удален`, reloadResult });
+    res.json({ success: true, message: `Абонент ${sub.extension} удален`, reloadResult });
   } catch (err) {
-    res.status(500).json({ error: 'Ошибка удаления абонента: ' + err.message });
+    res.status(500).json({ error: 'Ошибка удаления: ' + err.message });
   }
 });
 

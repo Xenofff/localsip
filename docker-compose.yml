@@ -32,6 +32,8 @@ services:
       - PJSIP_ENDPOINTS_PATH=/etc/asterisk/pjsip_endpoints.conf
       - EXTENSIONS_TG_PATH=/etc/asterisk/extensions_telegram.conf
       - CDR_CSV_PATH=/var/log/asterisk/cdr-csv/Master.csv
+      - ASTERISK_LOG_PATH=/var/log/asterisk/messages
+      - FAIL2BAN_LOG_PATH=/var/log/fail2ban.log
       - ASTERISK_HOST=127.0.0.1
       - ASTERISK_AMI_PORT=5038
     volumes:
@@ -40,6 +42,7 @@ services:
       - ./config/extensions_telegram.conf:/etc/asterisk/extensions_telegram.conf
       - /var/log/asterisk:/var/log/asterisk:ro
       - /var/run/fail2ban:/var/run/fail2ban:ro
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       - asterisk
 

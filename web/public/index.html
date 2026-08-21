@@ -26,7 +26,7 @@
           </svg>
         </div>
         <h1 class="auth-title">Asterisk PBX</h1>
-        <p class="auth-subtitle">Управление телефонией, защитой и Telegram</p>
+        <p class="auth-subtitle">Управление телефонией, диагностика и мониторинг</p>
       </div>
 
       <form id="loginForm" class="auth-form">
@@ -70,7 +70,7 @@
 
   <!-- MAIN APP VIEW -->
   <div id="dashboardView" class="dashboard-wrapper hidden">
-    <!-- Header with 4 Navigation Tabs -->
+    <!-- Header with 6 Navigation Tabs -->
     <header class="app-header">
       <div class="header-left">
         <div class="brand-logo">
@@ -83,31 +83,41 @@
           </div>
         </div>
 
-        <!-- 4 Navigation Tabs -->
+        <!-- 6 Navigation Tabs -->
         <nav class="nav-tabs" role="tablist">
           <button class="nav-tab active" id="tabBtnDashboard" data-tab="dashboard">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="3" width="7" height="9" rx="1"/>
-              <rect x="14" y="3" width="7" height="5" rx="1"/>
-              <rect x="14" y="12" width="7" height="9" rx="1"/>
-              <rect x="3" y="16" width="7" height="5" rx="1"/>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/>
+              <rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>
             </svg>
             <span>Дашборд</span>
           </button>
 
           <button class="nav-tab" id="tabBtnSubscribers" data-tab="subscribers">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
               <circle cx="9" cy="7" r="4"/>
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
             </svg>
             <span>Абоненты</span>
             <span id="navSubscribersBadge" class="nav-counter">0</span>
           </button>
 
+          <button class="nav-tab nav-tab-live" id="tabBtnLive" data-tab="live">
+            <span class="pulse-dot-red"></span>
+            <span>Мониторинг</span>
+            <span id="navActiveCallsBadge" class="nav-counter counter-active">0</span>
+          </button>
+
+          <button class="nav-tab" id="tabBtnDiagnostics" data-tab="diagnostics">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+            <span>Диагностика и Логи</span>
+          </button>
+
           <button class="nav-tab" id="tabBtnSecurity" data-tab="security">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
             </svg>
             <span>Безопасность</span>
@@ -115,7 +125,7 @@
           </button>
 
           <button class="nav-tab" id="tabBtnTelegram" data-tab="telegram">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
             </svg>
             <span>Telegram Мост</span>
@@ -153,7 +163,6 @@
     ========================================================== -->
     <div id="tabDashboardContent" class="tab-pane active">
       <main class="main-content">
-        <!-- Top Status Banner -->
         <section class="dashboard-banner">
           <div class="banner-title-group">
             <h2 class="section-title">Сводка телефонии и аналитика</h2>
@@ -176,7 +185,7 @@
           </div>
         </section>
 
-        <!-- KPI Metrics Grid (Including Security KPI) -->
+        <!-- KPI Metrics Grid -->
         <section class="stats-grid stats-grid-5">
           <!-- KPI 1: Calls Count -->
           <div class="stat-card stat-card-kpi">
@@ -206,10 +215,7 @@
           <div class="stat-card stat-card-kpi">
             <div class="stat-top">
               <div class="stat-icon icon-green">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="10"/>
-                  <polyline points="12 6 12 12 16 14"/>
-                </svg>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               </div>
               <div class="kpi-period-toggle" data-target="duration">
                 <button class="kpi-btn active" data-period="today">Сегодня</button>
@@ -228,11 +234,7 @@
           <div class="stat-card stat-card-kpi">
             <div class="stat-top">
               <div class="stat-icon icon-purple">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="18" y1="20" x2="18" y2="10"/>
-                  <line x1="12" y1="20" x2="12" y2="4"/>
-                  <line x1="6" y1="20" x2="6" y2="14"/>
-                </svg>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
               </div>
               <div class="kpi-period-toggle" data-target="avg">
                 <button class="kpi-btn active" data-period="today">Сегодня</button>
@@ -251,11 +253,7 @@
           <div class="stat-card stat-card-kpi">
             <div class="stat-top">
               <div class="stat-icon icon-amber">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-                  <circle cx="9" cy="7" r="4"/>
-                  <polyline points="16 11 18 13 22 9"/>
-                </svg>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
               </div>
               <span class="badge badge-neutral">SIP Clients</span>
             </div>
@@ -273,9 +271,7 @@
           <div class="stat-card stat-card-kpi stat-card-security">
             <div class="stat-top">
               <div class="stat-icon icon-rose">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
               </div>
               <button class="btn btn-ghost btn-sm text-xs" onclick="document.getElementById('tabBtnSecurity').click()">Подробнее &rarr;</button>
             </div>
@@ -292,7 +288,6 @@
 
         <!-- Charts & Breakdown Section -->
         <section class="dashboard-analytics-grid">
-          <!-- Left: Call Volume & Duration Chart -->
           <div class="chart-card">
             <div class="card-header-between">
               <div>
@@ -310,7 +305,6 @@
             </div>
           </div>
 
-          <!-- Right: Summary Highlights -->
           <div class="highlights-card">
             <h3 class="card-title">Каналы и направления</h3>
             <span class="card-subtitle">Распределение вызовов PBX</span>
@@ -348,7 +342,7 @@
           </div>
         </section>
 
-        <!-- Recent Calls (CDR) Table -->
+        <!-- Recent Calls Table -->
         <section class="recent-cdr-card">
           <div class="card-header-between">
             <div>
@@ -356,10 +350,7 @@
               <span class="card-subtitle">История 20 последних звонков Asterisk</span>
             </div>
             <button id="refreshCdrBtn" class="btn btn-secondary btn-sm" title="Обновить журнал">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M23 4v6h-6M1 20v-6h6"/>
-                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-              </svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               <span>Обновить</span>
             </button>
           </div>
@@ -377,9 +368,7 @@
                 </tr>
               </thead>
               <tbody id="cdrTableBody">
-                <tr>
-                  <td colspan="6" class="text-center py-4 text-muted">Загрузка журнала вызовов...</td>
-                </tr>
+                <tr><td colspan="6" class="text-center py-4 text-muted">Загрузка журнала вызовов...</td></tr>
               </tbody>
             </table>
           </div>
@@ -400,10 +389,7 @@
 
           <div class="header-actions">
             <button id="openAddModalBtn" class="btn btn-primary">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="12" y1="5" x2="12" y2="19"/>
-                <line x1="5" y1="12" x2="19" y2="12"/>
-              </svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               <span>Новый абонент</span>
             </button>
           </div>
@@ -412,10 +398,7 @@
         <!-- Toolbar -->
         <section class="toolbar-section">
           <div class="search-box">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"/>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input type="text" id="searchInput" placeholder="Поиск по номеру, названию или IP...">
           </div>
 
@@ -426,10 +409,7 @@
           </div>
 
           <button id="refreshStatusBtn" class="btn btn-ghost" title="Обновить статусы">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M23 4v6h-6M1 20v-6h6"/>
-              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-            </svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
             <span>Обновить</span>
           </button>
         </section>
@@ -439,9 +419,7 @@
           <div id="subscribersList" class="subscribers-grid"></div>
           <div id="emptyState" class="empty-state hidden">
             <div class="empty-icon">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/>
-              </svg>
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
             </div>
             <h3>Абоненты не найдены</h3>
             <p>Попробуйте изменить параметры поиска или добавьте нового абонента</p>
@@ -451,7 +429,211 @@
     </div>
 
     <!-- =========================================================
-         TAB 3: SECURITY & FAIL2BAN
+         TAB 3: LIVE MONITORING (ACTIVE CHANNELS & MATRIX)
+    ========================================================== -->
+    <div id="tabLiveContent" class="tab-pane">
+      <main class="main-content">
+        <section class="dashboard-banner">
+          <div class="banner-title-group">
+            <h2 class="section-title">🔴 Мониторинг линий (Live PBX)</h2>
+            <p class="section-desc">Текущее состояние активных голосовых каналов, звонков и индикация статусов линий (BLF)</p>
+          </div>
+
+          <div class="system-status-pills">
+            <div class="status-pill status-live-indicator">
+              <span class="pulse-dot-red"></span>
+              <span>Live Обновление: <strong>Каждые 1.5 сек</strong></span>
+            </div>
+            <div class="status-pill status-neutral">
+              <span>Активных разговоров: <strong id="liveActiveCallsCount">0</strong></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Active Channels Table Card -->
+        <section class="recent-cdr-card mb-4">
+          <div class="card-header-between">
+            <div>
+              <h3 class="card-title">Активные голосовые вызовы (Active Channels)</h3>
+              <span class="card-subtitle">Текущие звонки в реальном времени с возможностью сброса</span>
+            </div>
+            <button id="hangupAllBtn" class="btn btn-danger btn-sm" title="Сбросить все зависшие звонки">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+              <span>Сбросить все каналы</span>
+            </button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="cdr-table">
+              <thead>
+                <tr>
+                  <th>ID Канала</th>
+                  <th>Источник (Caller)</th>
+                  <th>Назначение (Target)</th>
+                  <th>Статус</th>
+                  <th>Длительность</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody id="liveChannelsTableBody">
+                <tr><td colspan="6" class="text-center py-4 text-muted">В данный момент активных звонков нет</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Extension Matrix (BLF Status Cards) -->
+        <section class="recent-cdr-card">
+          <div class="card-header-between">
+            <div>
+              <h3 class="card-title">Сетка статуса абонентских линий (BLF Matrix)</h3>
+              <span class="card-subtitle">Состояние готовности линий телефонов к приему звонков</span>
+            </div>
+            <div class="blf-legend">
+              <span class="blf-legend-item"><span class="status-dot dot-idle"></span>Свободен (Idle)</span>
+              <span class="blf-legend-item"><span class="status-dot dot-ringing"></span>Вызов (Ringing)</span>
+              <span class="blf-legend-item"><span class="status-dot dot-busy"></span>Разговор (Busy)</span>
+              <span class="blf-legend-item"><span class="status-dot dot-offline"></span>Оффлайн</span>
+            </div>
+          </div>
+
+          <div id="liveLineMatrixGrid" class="line-matrix-grid">
+            <!-- Dynamically populated line cards -->
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- =========================================================
+         TAB 4: DIAGNOSTICS & LIVE LOGS
+    ========================================================== -->
+    <div id="tabDiagnosticsContent" class="tab-pane">
+      <main class="main-content">
+        <section class="dashboard-banner">
+          <div class="banner-title-group">
+            <h2 class="section-title">🩺 Диагностика и Live-Логи</h2>
+            <p class="section-desc">Мониторинг состояния сервисов, быстрое управление и просмотр журналов Asterisk / tg2sip / Fail2ban</p>
+          </div>
+        </section>
+
+        <!-- Service Healthcheck Cards -->
+        <section class="stats-grid stats-grid-3">
+          <!-- Asterisk Health -->
+          <div class="stat-card">
+            <div class="stat-top">
+              <div class="stat-icon icon-blue">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+              </div>
+              <span id="diagAsteriskBadge" class="status-pill status-online"><span class="status-dot"></span>Online</span>
+            </div>
+            <div class="stat-info">
+              <span class="stat-label">Asterisk PBX Core</span>
+              <span id="diagAsteriskVer" class="stat-value text-sm font-semibold" style="font-size:16px;">Asterisk 22</span>
+              <span id="diagAsteriskUptime" class="stat-subtext">Аптайм: --</span>
+            </div>
+          </div>
+
+          <!-- tg2sip Health -->
+          <div class="stat-card">
+            <div class="stat-top">
+              <div class="stat-icon icon-purple">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+              </div>
+              <span id="diagTg2sipBadge" class="status-pill status-online"><span class="status-dot"></span>Running</span>
+            </div>
+            <div class="stat-info">
+              <span class="stat-label">Telegram Мост (tg2sip)</span>
+              <span class="stat-value text-sm font-semibold" style="font-size:16px;">Контейнер tg2sip:5062</span>
+              <span id="diagTg2sipSub" class="stat-subtext">SIP UDP 5062 &bull; MTProto Voice</span>
+            </div>
+          </div>
+
+          <!-- Fail2ban Health -->
+          <div class="stat-card">
+            <div class="stat-top">
+              <div class="stat-icon icon-green">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </div>
+              <span class="status-pill status-online"><span class="status-dot"></span>Jail: asterisk</span>
+            </div>
+            <div class="stat-info">
+              <span class="stat-label">Fail2ban Защита</span>
+              <span id="diagFail2banBans" class="stat-value text-sm font-semibold" style="font-size:16px;">0 заблокированных IP</span>
+              <span class="stat-subtext">Защита порта 51843/udp</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Quick Actions Panel -->
+        <section class="recent-cdr-card mb-4">
+          <div class="card-header-between">
+            <div>
+              <h3 class="card-title">Панель быстрых действий (Quick Actions)</h3>
+              <span class="card-subtitle">Оперативное управление состоянием компонентов без входа по SSH</span>
+            </div>
+          </div>
+
+          <div class="quick-actions-bar">
+            <button class="btn btn-secondary" onclick="window.runDiagAction('restart_tg2sip')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+              <span>Перезапустить tg2sip</span>
+            </button>
+
+            <button class="btn btn-secondary" onclick="window.runDiagAction('hangup_all')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+              <span>Сбросить зависшие каналы</span>
+            </button>
+
+            <button class="btn btn-secondary" onclick="window.runDiagAction('reload_dialplan')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>Перезагрузить диалплан</span>
+            </button>
+
+            <button class="btn btn-secondary" onclick="window.runDiagAction('reload_pjsip')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              <span>Перезагрузить PJSIP</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Interactive Terminal Log Viewer -->
+        <section class="recent-cdr-card">
+          <div class="card-header-between">
+            <div class="log-controls-left">
+              <h3 class="card-title">Live Log Viewer</h3>
+              <div class="log-source-select-group">
+                <select id="logSourceSelect" class="form-select log-select">
+                  <option value="asterisk">📄 Asterisk Core Log (/var/log/asterisk/messages)</option>
+                  <option value="pjsip">🔍 PJSIP Trace & SIP Signals</option>
+                  <option value="tg2sip">✈️ tg2sip Gateway Logs (docker logs tg2sip)</option>
+                  <option value="fail2ban">🛡️ Fail2ban Log (/var/log/fail2ban.log)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="log-controls-right">
+              <div class="search-box log-search">
+                <input type="text" id="logFilterInput" placeholder="Поиск (ERROR, 1001, IP)...">
+              </div>
+              <button id="logAutoscrollBtn" class="btn btn-secondary btn-sm" title="Включить/выключить автоскролл">
+                <span id="logAutoscrollIndicator" class="pulse-dot"></span>
+                <span id="logAutoscrollText">Автоскролл: Вкл</span>
+              </button>
+              <button id="clearLogBtn" class="btn btn-ghost btn-sm" title="Очистить терминал">Очистить</button>
+            </div>
+          </div>
+
+          <div class="terminal-wrapper">
+            <div id="terminalLogBox" class="terminal-box">
+              <div class="terminal-line text-muted">[Live Log Stream ready. Loading logs...]</div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- =========================================================
+         TAB 5: SECURITY & FAIL2BAN
     ========================================================== -->
     <div id="tabSecurityContent" class="tab-pane">
       <main class="main-content">
@@ -519,7 +701,6 @@
 
         <!-- Interactive Threat Map & Top Countries -->
         <section class="dashboard-analytics-grid">
-          <!-- Left: Leaflet Geo Map of Attackers -->
           <div class="chart-card">
             <div class="card-header-between">
               <div>
@@ -531,16 +712,12 @@
             <div id="securityGeoMap" class="security-map-container"></div>
           </div>
 
-          <!-- Right: Country Radar & Manual Ban Action -->
           <div class="highlights-card">
             <h3 class="card-title">Топ атакующих стран</h3>
             <span class="card-subtitle">Распределение заблокированных хостов</span>
 
-            <div id="secCountryBars" class="country-threat-list">
-              <!-- Dynamically populated -->
-            </div>
+            <div id="secCountryBars" class="country-threat-list"></div>
 
-            <!-- Manual Ban / Whitelist Box -->
             <div class="quick-action-box">
               <h4>Быстрый ручной бан IP</h4>
               <form id="manualBanForm" class="quick-form-row">
@@ -584,7 +761,6 @@
 
         <!-- Whitelist & Incident Log Section -->
         <section class="dashboard-analytics-grid">
-          <!-- Whitelist Manager -->
           <div class="chart-card">
             <div class="card-header-between">
               <div>
@@ -602,35 +778,24 @@
             <div class="table-responsive">
               <table class="cdr-table">
                 <thead>
-                  <tr>
-                    <th>IP Адрес</th>
-                    <th>Описание</th>
-                    <th>Дата</th>
-                    <th></th>
-                  </tr>
+                  <tr><th>IP Адрес</th><th>Описание</th><th>Дата</th><th></th></tr>
                 </thead>
-                <tbody id="whitelistTableBody">
-                  <!-- Populated -->
-                </tbody>
+                <tbody id="whitelistTableBody"></tbody>
               </table>
             </div>
           </div>
 
-          <!-- Incidents Log Stream -->
           <div class="highlights-card">
             <h3 class="card-title">Журнал инцидентов безопасности</h3>
             <span class="card-subtitle">Последние события фильтрации</span>
-
-            <div id="secIncidentsStream" class="incidents-stream">
-              <!-- Dynamically populated -->
-            </div>
+            <div id="secIncidentsStream" class="incidents-stream"></div>
           </div>
         </section>
       </main>
     </div>
 
     <!-- =========================================================
-         TAB 4: TELEGRAM BRIDGE & SPEED DIAL
+         TAB 6: TELEGRAM BRIDGE & SPEED DIAL
     ========================================================== -->
     <div id="tabTelegramContent" class="tab-pane">
       <main class="main-content">
@@ -650,7 +815,6 @@
 
         <!-- Status & Dialing Quick Guide -->
         <section class="dashboard-analytics-grid">
-          <!-- Bridge Info Card -->
           <div class="stat-card">
             <div class="card-header-between">
               <div class="stat-info">
@@ -665,13 +829,12 @@
             </p>
           </div>
 
-          <!-- Speed Dial Instruction Card -->
           <div class="highlights-card">
             <h3 class="card-title">Как звонить в Telegram с SIP аппарата</h3>
             <ul class="tg-instruction-list">
               <li><strong class="mono" style="color:#60a5fa">200</strong> &rarr; Вызов в общий Telegram шлюз по умолчанию</li>
               <li><strong class="mono" style="color:#34d399">201 - 299</strong> &rarr; Прямой быстрый набор контакта из таблицы ниже</li>
-              <li><strong class="mono" style="color:#fbbf24">ID (6-10 цифр)</strong> &rarr; Прямой вызов любого пользователя Telegram по его числовому ID</li>
+              <li><strong class="mono" style="color:#fbbf24">ID (6-10 цифр)</strong> &rarr; Прямой вызов любого пользователя Telegram по его ID</li>
             </ul>
           </div>
         </section>
@@ -697,9 +860,7 @@
                   <th>Действия</th>
                 </tr>
               </thead>
-              <tbody id="tgContactsTableBody">
-                <!-- Populated -->
-              </tbody>
+              <tbody id="tgContactsTableBody"></tbody>
             </table>
           </div>
         </section>
@@ -728,9 +889,7 @@
                   <th>Действие</th>
                 </tr>
               </thead>
-              <tbody id="tgRulesTableBody">
-                <!-- Populated -->
-              </tbody>
+              <tbody id="tgRulesTableBody"></tbody>
             </table>
           </div>
         </section>
@@ -755,19 +914,17 @@
             <div class="form-group">
               <label for="addExtension">Внутренний номер *</label>
               <input type="text" id="addExtension" name="extension" placeholder="1005" pattern="^[0-9]{3,6}$" required>
-              <small class="form-hint">3-6 цифр (например, 1005)</small>
             </div>
-
             <div class="form-group">
               <label for="addName">Название / Описание</label>
-              <input type="text" id="addName" name="name" placeholder="Например: Бухгалтерия или Cisco 1005">
+              <input type="text" id="addName" name="name" placeholder="Например: Бухгалтерия">
             </div>
           </div>
 
           <div class="form-group">
             <label for="addPassword">SIP Пароль (Токен) *</label>
             <div class="password-input-group">
-              <input type="text" id="addPassword" name="password" required placeholder="Введите или сгенерируйте токен">
+              <input type="text" id="addPassword" name="password" required placeholder="Введите токен">
               <button type="button" id="generatePassBtn" class="btn btn-secondary btn-sm" title="Сгенерировать 16-значный токен">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
                 <span>Токен 16 знаков</span>
@@ -780,7 +937,6 @@
               <label for="addQualify">Qualify Frequency (сек)</label>
               <input type="number" id="addQualify" name="qualifyFrequency" value="30" min="0" max="3600">
             </div>
-
             <div class="form-group">
               <label for="addMaxContacts">Макс. регистраций</label>
               <input type="number" id="addMaxContacts" name="maxContacts" value="1" min="1" max="10">
@@ -806,17 +962,15 @@
 
       <form id="editSubscriberForm">
         <input type="hidden" id="editOriginalId" name="originalId">
-
         <div class="modal-body">
           <div class="form-row">
             <div class="form-group">
               <label for="editExtension">Номер абонента</label>
               <input type="text" id="editExtension" name="newExtension" pattern="^[0-9]{3,6}$" required>
             </div>
-
             <div class="form-group">
               <label for="editName">Название / Описание</label>
-              <input type="text" id="editName" name="name" placeholder="Название">
+              <input type="text" id="editName" name="name">
             </div>
           </div>
 
@@ -836,7 +990,6 @@
               <label for="editQualify">Qualify Frequency (сек)</label>
               <input type="number" id="editQualify" name="qualifyFrequency" min="0" max="3600">
             </div>
-
             <div class="form-group">
               <label for="editMaxContacts">Макс. регистраций</label>
               <input type="number" id="editMaxContacts" name="maxContacts" min="1" max="10">
@@ -861,7 +1014,6 @@
       </div>
 
       <div class="modal-body">
-        <p class="modal-desc">Используйте эти параметры для настройки программного или аппаратного телефона:</p>
         <div class="sip-config-table">
           <div class="sip-config-row">
             <span class="sip-label">SIP Сервер:</span>
@@ -903,7 +1055,6 @@
             <div class="form-group">
               <label for="tgShortExt">Короткий номер (201-299) *</label>
               <input type="text" id="tgShortExt" placeholder="201" pattern="^[0-9]{2,5}$" required>
-              <small class="form-hint">Номер для набора с аппарата</small>
             </div>
             <div class="form-group">
               <label for="tgContactName">Имя контакта *</label>
@@ -943,23 +1094,17 @@
         <div class="modal-body">
           <div class="form-group">
             <label for="ruleSubExt">SIP Абонент (Чей звонок переводить) *</label>
-            <select id="ruleSubExt" class="form-select" required>
-              <!-- Options -->
-            </select>
+            <select id="ruleSubExt" class="form-select" required></select>
           </div>
 
           <div class="form-row">
             <div class="form-group">
               <label for="ruleTimeout">Таймаут до перевода (сек) *</label>
               <input type="number" id="ruleTimeout" value="15" min="5" max="60" required>
-              <small class="form-hint">Время ожидания ответа на SIP трубке</small>
             </div>
-
             <div class="form-group">
               <label for="ruleTgContact">Кому в Telegram звонить *</label>
-              <select id="ruleTgContact" class="form-select" required>
-                <!-- Options -->
-              </select>
+              <select id="ruleTgContact" class="form-select" required></select>
             </div>
           </div>
         </div>
@@ -979,11 +1124,9 @@
         <h2 class="modal-title text-danger">Подтверждение удаления</h2>
         <button class="modal-close" data-close-modal="deleteModal">&times;</button>
       </div>
-
       <div class="modal-body">
         <p>Вы действительно хотите удалить <strong id="deleteExtName">...</strong>?</p>
       </div>
-
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close-modal="deleteModal">Отмена</button>
         <button type="button" id="confirmDeleteBtn" class="btn btn-danger">Удалить и применить</button>

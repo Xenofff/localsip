@@ -1,4 +1,5 @@
-// Asterisk PBX Web Manager - Frontend Logic (4 Tabs: Dashboard, Subscribers, Security, Telegram)
+// Asterisk PBX Web Manager - Frontend Logic
+// Supports 6 Tabs: Dashboard, Subscribers, Live Monitoring, Diagnostics & Logs, Security, Telegram
 (function() {
   let subscribers = [];
   let statsData = null;
@@ -9,7 +10,12 @@
   let currentFilter = 'all';
   let searchQuery = '';
   let deleteTarget = { type: null, id: null };
+
   let statusPollInterval = null;
+  let livePollInterval = null;
+  let logsPollInterval = null;
+  let isLogAutoscroll = true;
+
   let callsChartInstance = null;
   let leafletMap = null;
   let leafletMarkers = [];
@@ -29,22 +35,27 @@
   const userBadge = document.getElementById('userBadge');
   const pjsipReloadBtn = document.getElementById('pjsipReloadBtn');
 
-  // DOM Elements - Tabs Navigation
+  // DOM Elements - 6 Navigation Tabs
   const tabBtnDashboard = document.getElementById('tabBtnDashboard');
   const tabBtnSubscribers = document.getElementById('tabBtnSubscribers');
+  const tabBtnLive = document.getElementById('tabBtnLive');
+  const tabBtnDiagnostics = document.getElementById('tabBtnDiagnostics');
   const tabBtnSecurity = document.getElementById('tabBtnSecurity');
   const tabBtnTelegram = document.getElementById('tabBtnTelegram');
 
   const tabDashboardContent = document.getElementById('tabDashboardContent');
   const tabSubscribersContent = document.getElementById('tabSubscribersContent');
+  const tabLiveContent = document.getElementById('tabLiveContent');
+  const tabDiagnosticsContent = document.getElementById('tabDiagnosticsContent');
   const tabSecurityContent = document.getElementById('tabSecurityContent');
   const tabTelegramContent = document.getElementById('tabTelegramContent');
 
   const navSubscribersBadge = document.getElementById('navSubscribersBadge');
+  const navActiveCallsBadge = document.getElementById('navActiveCallsBadge');
   const navBansBadge = document.getElementById('navBansBadge');
   const liveClockText = document.getElementById('liveClockText');
 
-  // DOM Elements - Dashboard
+  // DOM Elements - Tab 1: Dashboard
   const dashSipHost = document.getElementById('dashSipHost');
   const dashUptime = document.getElementById('dashUptime');
   const kpiCallsTotal = document.getElementById('kpiCallsTotal');
@@ -58,7 +69,6 @@
   const kpiOnlineNames = document.getElementById('kpiOnlineNames');
   const dashActiveBans = document.getElementById('dashActiveBans');
   const dashSecuritySub = document.getElementById('dashSecuritySub');
-
   const dirInternalCount = document.getElementById('dirInternalCount');
   const dirInternalBar = document.getElementById('dirInternalBar');
   const dirTgCount = document.getElementById('dirTgCount');
@@ -67,7 +77,7 @@
   const cdrTableBody = document.getElementById('cdrTableBody');
   const refreshCdrBtn = document.getElementById('refreshCdrBtn');
 
-  // DOM Elements - Subscribers Tab
+  // DOM Elements - Tab 2: Subscribers
   const subscribersList = document.getElementById('subscribersList');
   const emptyState = document.getElementById('emptyState');
   const searchInput = document.getElementById('searchInput');
@@ -77,7 +87,29 @@
   const countOnline = document.getElementById('countOnline');
   const countOffline = document.getElementById('countOffline');
 
-  // DOM Elements - Security Tab
+  // DOM Elements - Tab 3: Live Monitoring
+  const liveActiveCallsCount = document.getElementById('liveActiveCallsCount');
+  const liveChannelsTableBody = document.getElementById('liveChannelsTableBody');
+  const liveLineMatrixGrid = document.getElementById('liveLineMatrixGrid');
+  const hangupAllBtn = document.getElementById('hangupAllBtn');
+
+  // DOM Elements - Tab 4: Diagnostics & Logs
+  const diagAsteriskBadge = document.getElementById('diagAsteriskBadge');
+  const diagAsteriskVer = document.getElementById('diagAsteriskVer');
+  const diagAsteriskUptime = document.getElementById('diagAsteriskUptime');
+  const diagTg2sipBadge = document.getElementById('diagTg2sipBadge');
+  const diagTg2sipSub = document.getElementById('diagTg2sipSub');
+  const diagFail2banBans = document.getElementById('diagFail2banBans');
+
+  const logSourceSelect = document.getElementById('logSourceSelect');
+  const logFilterInput = document.getElementById('logFilterInput');
+  const logAutoscrollBtn = document.getElementById('logAutoscrollBtn');
+  const logAutoscrollIndicator = document.getElementById('logAutoscrollIndicator');
+  const logAutoscrollText = document.getElementById('logAutoscrollText');
+  const clearLogBtn = document.getElementById('clearLogBtn');
+  const terminalLogBox = document.getElementById('terminalLogBox');
+
+  // DOM Elements - Tab 5: Security
   const secActiveBansCount = document.getElementById('secActiveBansCount');
   const secTopCountry = document.getElementById('secTopCountry');
   const secTopCountryCount = document.getElementById('secTopCountryCount');
@@ -94,7 +126,7 @@
   const whitelistTableBody = document.getElementById('whitelistTableBody');
   const secIncidentsStream = document.getElementById('secIncidentsStream');
 
-  // DOM Elements - Telegram Tab
+  // DOM Elements - Tab 6: Telegram
   const openAddTgContactBtn = document.getElementById('openAddTgContactBtn');
   const tgContactsTableBody = document.getElementById('tgContactsTableBody');
   const openAddRuleBtn = document.getElementById('openAddRuleBtn');
@@ -141,7 +173,7 @@
   const toastContainer = document.getElementById('toastContainer');
 
   // ==========================================
-  // Toast Notifications & Helpers
+  // Toast & Helpers
   // ==========================================
   function showToast(message, type = 'success') {
     const toast = document.createElement('div');
@@ -224,12 +256,14 @@
   }
 
   // ==========================================
-  // 4 Tabs Navigation Switching
+  // 6 Navigation Tabs Switching
   // ==========================================
   function switchTab(tabName) {
     const tabs = [
       { name: 'dashboard', btn: tabBtnDashboard, pane: tabDashboardContent },
       { name: 'subscribers', btn: tabBtnSubscribers, pane: tabSubscribersContent },
+      { name: 'live', btn: tabBtnLive, pane: tabLiveContent },
+      { name: 'diagnostics', btn: tabBtnDiagnostics, pane: tabDiagnosticsContent },
       { name: 'security', btn: tabBtnSecurity, pane: tabSecurityContent },
       { name: 'telegram', btn: tabBtnTelegram, pane: tabTelegramContent }
     ];
@@ -246,17 +280,33 @@
 
     localStorage.setItem('pbx_active_tab', tabName);
 
-    if (tabName === 'dashboard') loadStats();
-    else if (tabName === 'subscribers') loadSubscribers();
-    else if (tabName === 'security') {
+    // Clear and setup dedicated polling intervals
+    if (livePollInterval) clearInterval(livePollInterval);
+    if (logsPollInterval) clearInterval(logsPollInterval);
+
+    if (tabName === 'dashboard') {
+      loadStats();
+    } else if (tabName === 'subscribers') {
+      loadSubscribers();
+    } else if (tabName === 'live') {
+      loadLiveChannels();
+      livePollInterval = setInterval(loadLiveChannels, 1500);
+    } else if (tabName === 'diagnostics') {
+      loadDiagnosticsHealth();
+      loadLogs();
+      logsPollInterval = setInterval(loadLogs, 2500);
+    } else if (tabName === 'security') {
       loadSecurityStats();
       setTimeout(initOrInvalidateMap, 200);
+    } else if (tabName === 'telegram') {
+      loadTelegramData();
     }
-    else if (tabName === 'telegram') loadTelegramData();
   }
 
   tabBtnDashboard.addEventListener('click', () => switchTab('dashboard'));
   tabBtnSubscribers.addEventListener('click', () => switchTab('subscribers'));
+  tabBtnLive.addEventListener('click', () => switchTab('live'));
+  tabBtnDiagnostics.addEventListener('click', () => switchTab('diagnostics'));
   tabBtnSecurity.addEventListener('click', () => switchTab('security'));
   tabBtnTelegram.addEventListener('click', () => switchTab('telegram'));
 
@@ -277,6 +327,7 @@
         loadStats();
         loadSecurityStats();
         loadTelegramData();
+        loadLiveChannels();
       } else {
         showAuthScreen();
       }
@@ -287,6 +338,8 @@
 
   function showAuthScreen() {
     if (statusPollInterval) clearInterval(statusPollInterval);
+    if (livePollInterval) clearInterval(livePollInterval);
+    if (logsPollInterval) clearInterval(logsPollInterval);
     authView.classList.remove('hidden');
     dashboardView.classList.add('hidden');
   }
@@ -390,7 +443,7 @@
       if (navBansBadge) navBansBadge.textContent = security.activeBans;
     }
 
-    // Highlights & Directions
+    // Direction Breakdown
     let intCount = 0, tgCount = 0;
     for (const c of recentCalls) {
       if (c.isTg) tgCount++;
@@ -744,7 +797,212 @@
   }
 
   // ==========================================
-  // Tab 3: Security & Fail2ban Logic
+  // Tab 3: Live PBX Monitoring (Channels & BLF)
+  // ==========================================
+  async function loadLiveChannels() {
+    try {
+      const data = await apiFetch('/api/live/channels');
+      const { channels = [], lineMatrix = [], stats = {} } = data;
+
+      if (liveActiveCallsCount) liveActiveCallsCount.textContent = stats.activeCallsCount || 0;
+      if (navActiveCallsBadge) navActiveCallsBadge.textContent = stats.activeCallsCount || 0;
+
+      // Render Active Channels Table
+      if (!liveChannelsTableBody) return;
+      if (channels.length === 0) {
+        liveChannelsTableBody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-muted">В данный момент активных разговоров нет. Все линии свободны.</td></tr>`;
+      } else {
+        liveChannelsTableBody.innerHTML = channels.map(c => {
+          const st = String(c.state || '').toLowerCase();
+          let stateBadge = '';
+          if (st.includes('up')) stateBadge = `<span class="badge-disposition disp-answered"><span class="status-dot" style="background:#10b981"></span>Разговор (Up)</span>`;
+          else if (st.includes('ring')) stateBadge = `<span class="badge-disposition disp-busy"><span class="status-dot" style="background:#f59e0b"></span>Вызов (Ringing)</span>`;
+          else stateBadge = `<span class="badge-disposition disp-answered"><span class="status-dot" style="background:#3b82f6"></span>${escapeHtml(c.state)}</span>`;
+
+          const dstFormatted = c.dst.includes('tg') || c.appdata.includes('tg2sip')
+            ? `<span style="color:#c4b5fd">📱 Telegram (${escapeHtml(c.dst)})</span>`
+            : `<strong style="color:#60a5fa">${escapeHtml(c.dst)}</strong>`;
+
+          return `
+            <tr>
+              <td><code class="mono text-xs text-muted">${escapeHtml(c.channelId)}</code></td>
+              <td><strong class="mono" style="color:#fff">${escapeHtml(c.src)}</strong> <span class="text-xs text-muted">(${escapeHtml(c.callerid || c.src)})</span></td>
+              <td>${dstFormatted}</td>
+              <td>${stateBadge}</td>
+              <td><span class="mono font-semibold" style="color:#34d399">${escapeHtml(c.formattedDuration)}</span></td>
+              <td>
+                <button class="btn btn-danger btn-sm" onclick="window.hangupChannel('${escapeHtml(c.channelId)}')">Сбросить</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      // Render BLF Matrix
+      if (liveLineMatrixGrid) {
+        liveLineMatrixGrid.innerHTML = lineMatrix.map(l => {
+          let cardStateClass = 'line-card-offline';
+          let statusPillHtml = `<span class="status-pill status-offline"><span class="status-dot"></span>Оффлайн</span>`;
+
+          if (l.lineState === 'IDLE') {
+            cardStateClass = 'line-card-idle';
+            statusPillHtml = `<span class="status-pill status-online"><span class="status-dot"></span>Свободен</span>`;
+          } else if (l.lineState === 'RINGING') {
+            cardStateClass = 'line-card-ringing';
+            statusPillHtml = `<span class="status-pill status-protected"><span class="status-dot"></span>Идет вызов</span>`;
+          } else if (l.lineState === 'IN_USE') {
+            cardStateClass = 'line-card-busy';
+            statusPillHtml = `<span class="badge-danger-pill">Разговор</span>`;
+          }
+
+          let callDetailHtml = '';
+          if (l.activeCall) {
+            callDetailHtml = `
+              <div class="line-active-call-box">
+                <span class="mono text-xs">📞 ${escapeHtml(l.activeCall.partner)}</span>
+                <span class="mono text-xs" style="color:#34d399">${escapeHtml(l.activeCall.duration)}</span>
+              </div>
+            `;
+          }
+
+          return `
+            <div class="line-card ${cardStateClass}">
+              <div class="line-card-top">
+                <span class="line-ext-number">${escapeHtml(l.extension)}</span>
+                ${statusPillHtml}
+              </div>
+              <span class="line-info-name">${escapeHtml(l.name)}</span>
+              ${callDetailHtml}
+            </div>
+          `;
+        }).join('');
+      }
+    } catch (err) {
+      console.warn('Live channels error:', err.message);
+    }
+  }
+
+  window.hangupChannel = async (channelId) => {
+    try {
+      await apiFetch('/api/live/hangup', {
+        method: 'POST',
+        body: JSON.stringify({ channelId })
+      });
+      showToast(`Вызов сброшен`);
+      loadLiveChannels();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  if (hangupAllBtn) {
+    hangupAllBtn.addEventListener('click', async () => {
+      try {
+        await apiFetch('/api/diagnostics/action', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'hangup_all' })
+        });
+        showToast('Все зависшие каналы сброшены');
+        loadLiveChannels();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
+
+  // ==========================================
+  // Tab 4: Diagnostics & Live Logs
+  // ==========================================
+  async function loadDiagnosticsHealth() {
+    try {
+      const data = await apiFetch('/api/diagnostics/health');
+      if (diagAsteriskVer) diagAsteriskVer.textContent = data.asterisk?.version || 'Asterisk 22';
+      if (diagAsteriskUptime) diagAsteriskUptime.textContent = `Аптайм: ${data.asterisk?.uptime || '--'}`;
+      if (diagAsteriskBadge) {
+        diagAsteriskBadge.className = data.asterisk?.online ? 'status-pill status-online' : 'status-pill status-offline';
+        diagAsteriskBadge.innerHTML = `<span class="status-dot"></span>${data.asterisk?.online ? 'Online' : 'Offline'}`;
+      }
+
+      if (diagTg2sipBadge) {
+        diagTg2sipBadge.className = data.tg2sip?.running ? 'status-pill status-online' : 'status-pill status-offline';
+        diagTg2sipBadge.innerHTML = `<span class="status-dot"></span>${data.tg2sip?.running ? 'Running' : 'Stopped'}`;
+      }
+
+      if (diagFail2banBans) {
+        diagFail2banBans.textContent = `${data.fail2ban?.bannedCount || 0} заблокированных IP`;
+      }
+    } catch (err) {
+      console.warn('Diagnostics health error:', err.message);
+    }
+  }
+
+  window.runDiagAction = async (action) => {
+    try {
+      const res = await apiFetch('/api/diagnostics/action', {
+        method: 'POST',
+        body: JSON.stringify({ action })
+      });
+      showToast(res.message || 'Действие выполнено', 'success');
+      loadDiagnosticsHealth();
+      loadLogs();
+      loadSubscribers();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  async function loadLogs() {
+    if (!terminalLogBox) return;
+    const source = logSourceSelect ? logSourceSelect.value : 'asterisk';
+    const filter = logFilterInput ? logFilterInput.value.trim() : '';
+
+    try {
+      const data = await apiFetch(`/api/logs?source=${encodeURIComponent(source)}&filter=${encodeURIComponent(filter)}&lines=150`);
+      const logs = data.logs || [];
+
+      if (logs.length === 0) {
+        terminalLogBox.innerHTML = `<div class="terminal-line text-muted">[Записей не найдено по заданным фильтрам]</div>`;
+        return;
+      }
+
+      terminalLogBox.innerHTML = logs.map(line => {
+        let lineClass = 'terminal-line';
+        const lStr = String(line);
+        if (lStr.includes('ERROR') || lStr.includes('Failed') || lStr.includes('BANNED')) lineClass += ' log-error';
+        else if (lStr.includes('WARNING') || lStr.includes('WARN')) lineClass += ' log-warning';
+        else if (lStr.includes('NOTICE') || lStr.includes('INFO')) lineClass += ' log-notice';
+        else if (lStr.includes('INVITE') || lStr.includes('200 OK') || lStr.includes('BYE')) lineClass += ' log-sip';
+
+        return `<div class="${lineClass}">${escapeHtml(lStr)}</div>`;
+      }).join('');
+
+      if (isLogAutoscroll) {
+        terminalLogBox.scrollTop = terminalLogBox.scrollHeight;
+      }
+    } catch (err) {
+      console.warn('Log fetch error:', err.message);
+    }
+  }
+
+  if (logSourceSelect) logSourceSelect.addEventListener('change', loadLogs);
+  if (logFilterInput) logFilterInput.addEventListener('input', loadLogs);
+
+  if (logAutoscrollBtn) {
+    logAutoscrollBtn.addEventListener('click', () => {
+      isLogAutoscroll = !isLogAutoscroll;
+      logAutoscrollText.textContent = isLogAutoscroll ? 'Автоскролл: Вкл' : 'Автоскролл: Пауза';
+      logAutoscrollIndicator.style.background = isLogAutoscroll ? '#10b981' : '#64748b';
+    });
+  }
+
+  if (clearLogBtn) {
+    clearLogBtn.addEventListener('click', () => {
+      if (terminalLogBox) terminalLogBox.innerHTML = `<div class="terminal-line text-muted">[Терминал очищен пользователем]</div>`;
+    });
+  }
+
+  // ==========================================
+  // Tab 5: Security & Fail2ban Logic
   // ==========================================
   async function loadSecurityStats() {
     try {
@@ -953,7 +1211,7 @@
   }
 
   // ==========================================
-  // Tab 4: Telegram Bridge & Speed Dial Logic
+  // Tab 6: Telegram Bridge & Speed Dial Logic
   // ==========================================
   async function loadTelegramData() {
     try {
@@ -971,7 +1229,6 @@
   }
 
   function renderTelegramUI() {
-    // Phonebook Table
     if (tgContacts.length === 0) {
       tgContactsTableBody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-muted">Контакты Telegram не добавлены</td></tr>`;
     } else {
@@ -990,7 +1247,6 @@
       `).join('');
     }
 
-    // Follow Me Rules Table
     if (tgRules.length === 0) {
       tgRulesTableBody.innerHTML = `<tr><td colspan="5" class="text-center py-4 text-muted">Правила переадресации не настроены</td></tr>`;
     } else {
