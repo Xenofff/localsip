@@ -280,7 +280,6 @@
 
     localStorage.setItem('pbx_active_tab', tabName);
 
-    // Clear and setup dedicated polling intervals
     if (livePollInterval) clearInterval(livePollInterval);
     if (logsPollInterval) clearInterval(logsPollInterval);
 
@@ -1211,7 +1210,7 @@
   }
 
   // ==========================================
-  // Tab 6: Telegram Bridge & Speed Dial Logic
+  // Tab 6: Telegram Bridge & Speed Dial Logic (Strictly by Telegram ID)
   // ==========================================
   async function loadTelegramData() {
     try {
@@ -1236,8 +1235,8 @@
         <tr>
           <td><span class="ext-badge mono" style="font-size:15px; color:#34d399">${escapeHtml(c.short_ext)}</span></td>
           <td><strong>${escapeHtml(c.name)}</strong></td>
-          <td><span class="mono" style="color:#60a5fa">@${escapeHtml(c.tg_username)}</span></td>
-          <td><span class="mono text-muted text-xs">${escapeHtml(c.tg_id || '--')}</span></td>
+          <td><strong class="mono" style="color:#fbbf24">${escapeHtml(c.tg_id)}</strong></td>
+          <td><span class="mono" style="color:#60a5fa">${c.tg_username ? '@' + escapeHtml(c.tg_username) : '<span class="text-muted text-xs">не указан</span>'}</span></td>
           <td><span class="status-pill status-online text-xs"><span class="status-dot"></span>Активен</span></td>
           <td>
             <button class="btn btn-secondary btn-sm" onclick="window.editTgContact(${c.id})">Изменить</button>
@@ -1254,7 +1253,7 @@
         <tr>
           <td><strong class="mono text-sm" style="color:#fff">Абонент ${escapeHtml(r.subscriber_ext)}</strong></td>
           <td><span class="mono" style="color:#fbbf24">${r.timeout_sec} сек.</span></td>
-          <td><strong style="color:#34d399">${escapeHtml(r.contact_name || 'TG Contact')}</strong> <span class="mono text-muted text-xs">(@${escapeHtml(r.tg_username || '')})</span></td>
+          <td><strong style="color:#34d399">${escapeHtml(r.contact_name || 'TG Contact')}</strong> <span class="mono text-muted text-xs">(ID: ${escapeHtml(r.tg_id || '')})</span></td>
           <td><span class="badge-success-pill text-xs">Включено</span></td>
           <td>
             <button class="btn btn-ghost btn-sm text-danger" onclick="window.deleteTgRule(${r.id}, '${escapeHtml(r.subscriber_ext)}')">Удалить</button>
@@ -1273,7 +1272,7 @@
       .join('');
 
     ruleTgContact.innerHTML = tgContacts
-      .map(c => `<option value="${c.id}">${escapeHtml(c.short_ext)} - ${escapeHtml(c.name)} (@${escapeHtml(c.tg_username)})</option>`)
+      .map(c => `<option value="${c.id}">${escapeHtml(c.short_ext)} - ${escapeHtml(c.name)} (ID: ${escapeHtml(c.tg_id)})</option>`)
       .join('');
   }
 
@@ -1290,6 +1289,7 @@
     tgId.value = '';
 
     tgContactModal.classList.remove('hidden');
+    tgContactName.focus();
   });
 
   window.editTgContact = (id) => {
@@ -1300,7 +1300,7 @@
     tgContactId.value = contact.id;
     tgShortExt.value = contact.short_ext;
     tgContactName.value = contact.name;
-    tgUsername.value = contact.tg_username;
+    tgUsername.value = contact.tg_username || '';
     tgId.value = contact.tg_id || '';
 
     tgContactModal.classList.remove('hidden');
@@ -1314,19 +1314,24 @@
     const tg_username = tgUsername.value.trim();
     const tg_id = tgId.value.trim();
 
+    if (!tg_id || !/^\d{4,12}$/.test(tg_id)) {
+      showToast('Telegram ID обязателен и должен состоять только из цифр', 'error');
+      return;
+    }
+
     try {
       if (id) {
         await apiFetch(`/api/telegram/contacts/${id}`, {
           method: 'PUT',
           body: JSON.stringify({ short_ext, name, tg_username, tg_id })
         });
-        showToast('Контакт Telegram обновлен! Диалплан применен.');
+        showToast('Контакт Telegram обновлен! Маршрутизация по ID применена.');
       } else {
         await apiFetch('/api/telegram/contacts', {
           method: 'POST',
           body: JSON.stringify({ short_ext, name, tg_username, tg_id })
         });
-        showToast(`Контакт ${short_ext} добавлен! Диалплан применен.`);
+        showToast(`Контакт ${short_ext} (ID: ${tg_id}) добавлен! Диалплан обновлен.`);
       }
       closeModal('tgContactModal');
       loadTelegramData();

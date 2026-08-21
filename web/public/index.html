@@ -497,9 +497,7 @@
             </div>
           </div>
 
-          <div id="liveLineMatrixGrid" class="line-matrix-grid">
-            <!-- Dynamically populated line cards -->
-          </div>
+          <div id="liveLineMatrixGrid" class="line-matrix-grid"></div>
         </section>
       </main>
     </div>
@@ -802,7 +800,7 @@
         <section class="dashboard-banner">
           <div class="banner-title-group">
             <h2 class="section-title">Telegram SIP Мост (tg2sip)</h2>
-            <p class="section-desc">Прямые звонки из SIP телефонов (Cisco, MicroSIP) в Telegram и умная переадресация вызовов</p>
+            <p class="section-desc">Прямые звонки из SIP телефонов (Cisco, MicroSIP) в Telegram по Telegram User ID</p>
           </div>
 
           <div class="header-actions">
@@ -824,17 +822,18 @@
               <span class="status-pill status-online"><span class="status-dot"></span>Шлюз активен</span>
             </div>
             <p class="text-sm text-muted mt-2">
+              Маршрутизация вызовов: <strong>Строго по числовому Telegram ID</strong>.<br>
               Аудиокодеки: <strong>G.711 (alaw, ulaw) &rarr; Telegram Voice Opus</strong>.<br>
-              Контекст входящих: <code>[from-tg]</code> &rarr; направляется на Cisco (1001).
+              CallerID: Исходящие &rarr; <code>"Cisco Room"</code> &bull; Входящие &rarr; <code>"TG Call"</code>.
             </p>
           </div>
 
           <div class="highlights-card">
-            <h3 class="card-title">Как звонить в Telegram с SIP аппарата</h3>
+            <h3 class="card-title">Как звонить в Telegram с SIP аппарата Cisco</h3>
             <ul class="tg-instruction-list">
               <li><strong class="mono" style="color:#60a5fa">200</strong> &rarr; Вызов в общий Telegram шлюз по умолчанию</li>
-              <li><strong class="mono" style="color:#34d399">201 - 299</strong> &rarr; Прямой быстрый набор контакта из таблицы ниже</li>
-              <li><strong class="mono" style="color:#fbbf24">ID (6-10 цифр)</strong> &rarr; Прямой вызов любого пользователя Telegram по его ID</li>
+              <li><strong class="mono" style="color:#34d399">201 - 299</strong> &rarr; Быстрый набор контакта по его Telegram ID (из таблицы)</li>
+              <li><strong class="mono" style="color:#fbbf24">ID (6-10 цифр)</strong> &rarr; Прямой набор любого Telegram User ID</li>
             </ul>
           </div>
         </section>
@@ -854,8 +853,8 @@
                 <tr>
                   <th>Короткий номер</th>
                   <th>Имя контакта</th>
+                  <th>Telegram User ID (Маршрут Dial)</th>
                   <th>Telegram Username</th>
-                  <th>Telegram ID</th>
                   <th>Статус</th>
                   <th>Действия</th>
                 </tr>
@@ -884,7 +883,7 @@
                 <tr>
                   <th>SIP Абонент</th>
                   <th>Таймаут (сек)</th>
-                  <th>Куда переводить (TG Контакт)</th>
+                  <th>Куда переводить (TG Контакт / ID)</th>
                   <th>Статус правила</th>
                   <th>Действие</th>
                 </tr>
@@ -1058,18 +1057,20 @@
             </div>
             <div class="form-group">
               <label for="tgContactName">Имя контакта *</label>
-              <input type="text" id="tgContactName" placeholder="Владимир" required>
+              <input type="text" id="tgContactName" placeholder="Владимир (Руководитель)" required>
             </div>
           </div>
 
           <div class="form-row">
             <div class="form-group">
-              <label for="tgUsername">Telegram Username *</label>
-              <input type="text" id="tgUsername" placeholder="vladimir_dev (без @)" required>
+              <label for="tgId">Telegram User ID (Только цифры) *</label>
+              <input type="text" id="tgId" placeholder="18239401" pattern="^[0-9]{4,12}$" required>
+              <span class="form-hint">По этому ID Asterisk производит прямой вызов в tg2sip</span>
             </div>
             <div class="form-group">
-              <label for="tgId">Telegram ID (опционально)</label>
-              <input type="text" id="tgId" placeholder="18239401">
+              <label for="tgUsername">Telegram Username (Опционально)</label>
+              <input type="text" id="tgUsername" placeholder="vladimir_dev">
+              <span class="form-hint">Отображается в интерфейсе как инфо</span>
             </div>
           </div>
         </div>
@@ -1103,7 +1104,7 @@
               <input type="number" id="ruleTimeout" value="15" min="5" max="60" required>
             </div>
             <div class="form-group">
-              <label for="ruleTgContact">Кому в Telegram звонить *</label>
+              <label for="ruleTgContact">Кому в Telegram звонить (Контакт / ID) *</label>
               <select id="ruleTgContact" class="form-select" required></select>
             </div>
           </div>
@@ -1129,7 +1130,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close-modal="deleteModal">Отмена</button>
-        <button type="button" id="confirmDeleteBtn" class="btn btn-danger">Удалить и применить</button>
+        <button type="submit" id="confirmDeleteBtn" class="btn btn-danger">Удалить и применить</button>
       </div>
     </div>
   </div>
