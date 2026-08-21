@@ -9,6 +9,8 @@ services:
       - ./config/extensions.conf:/etc/asterisk/extensions.conf
       - ./config/rtp.conf:/etc/asterisk/rtp.conf
       - ./config/manager.conf:/etc/asterisk/manager.conf
+      - ./config/logger.conf:/etc/asterisk/logger.conf
+      - /var/log/asterisk:/var/log/asterisk
     command: [ "asterisk", "-f", "-vvv" ]
 
   web:

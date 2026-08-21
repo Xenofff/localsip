@@ -1,0 +1,13 @@
+[DEFAULT]
+bantime  = 1d
+findtime = 10m
+maxretry = 3
+backend  = auto
+
+[asterisk]
+enabled  = true
+filter   = asterisk
+port     = 51843
+protocol = udp
+logpath  = /var/log/asterisk/messages
+action   = iptables-multiport[name=asterisk, port="51843", protocol=udp]

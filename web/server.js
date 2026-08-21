@@ -455,7 +455,7 @@ qualify_frequency=30
 [tg2sip]
 type=endpoint
 transport=transport-udp
-context=internal
+context=from-tg
 
 disallow=all
 allow=alaw
