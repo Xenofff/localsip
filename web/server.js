@@ -6,7 +6,7 @@ import path from 'path';
 import net from 'net';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import Database from 'better-sqlite3';
+import sqlite3 from 'sqlite3';
 
 dotenv.config();
 
@@ -28,8 +28,17 @@ const SIP_PORT = process.env.SIP_PORT || '51843';
 const SIP_HOST = process.env.SIP_HOST || '2.26.124.211';
 
 // Path configuration for SQLite & Dynamic PJSIP Endpoints Include
-const defaultDbPath = path.resolve(__dirname, '../data/subscribers.db');
-const DB_PATH = process.env.DB_PATH || (fs.existsSync('/app/data') ? '/app/data/subscribers.db' : defaultDbPath);
+let DB_PATH = process.env.DB_PATH || path.resolve(__dirname, '../data/subscribers.db');
+
+try {
+  const dbDir = path.dirname(DB_PATH);
+  if (!fs.existsSync(dbDir)) {
+    fs.mkdirSync(dbDir, { recursive: true });
+  }
+} catch (e) {
+  console.warn(`[PBX-Admin] Cannot write to directory of ${DB_PATH}, falling back to local ./subscribers.db`);
+  DB_PATH = path.resolve(__dirname, 'subscribers.db');
+}
 
 const PJSIP_ENDPOINTS_PATH = process.env.PJSIP_ENDPOINTS_PATH || '/etc/asterisk/pjsip_endpoints.conf';
 
@@ -38,60 +47,62 @@ console.log(`[PBX-Admin] Dynamic PJSIP Endpoints Path: ${PJSIP_ENDPOINTS_PATH}`)
 console.log(`[PBX-Admin] Target Asterisk AMI: ${ASTERISK_HOST}:${ASTERISK_AMI_PORT}`);
 
 // ==========================================
-// SQLite Database Setup & Migration
+// SQLite Database Setup (sqlite3 driver)
 // ==========================================
-const dbDir = path.dirname(DB_PATH);
-if (!fs.existsSync(dbDir)) {
-  fs.mkdirSync(dbDir, { recursive: true });
-}
-
-const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS subscribers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    extension TEXT UNIQUE NOT NULL,
-    name TEXT,
-    password TEXT NOT NULL,
-    context TEXT DEFAULT 'internal',
-    qualify_frequency INTEGER DEFAULT 30,
-    max_contacts INTEGER DEFAULT 1,
-    is_system INTEGER DEFAULT 0,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-`);
-
-// Seed initial subscribers if table is empty
-const subscriberCount = db.prepare('SELECT COUNT(*) as count FROM subscribers').get().count;
-if (subscriberCount === 0) {
-  console.log('[PBX-Admin] Initializing SQLite database with default subscribers (1001-1004)...');
-  const insertStmt = db.prepare(`
-    INSERT INTO subscribers (extension, name, password, context, qualify_frequency, max_contacts, is_system)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const initialSubscribers = [
-    ['1001', 'Cisco SPA122 (1001)', 'jbjqnazUkiXHvv1E', 'internal', 0, 1, 0],
-    ['1002', 'Абонент 1002', 'oMSEEShkUz2LPIKA', 'internal', 30, 1, 0],
-    ['1003', 'Абонент 1003', 'RRbNHcsPuYHOBFK2', 'internal', 30, 1, 0],
-    ['1004', 'Абонент 1004', 'uoFD0iy2ifk1R8Yj', 'internal', 30, 1, 0]
-  ];
-
-  const insertMany = db.transaction((subs) => {
-    for (const sub of subs) {
-      insertStmt.run(...sub);
+let db;
+try {
+  db = new sqlite3.Database(DB_PATH, (err) => {
+    if (err) {
+      console.error(`[PBX-Admin] Failed to open SQLite database at ${DB_PATH}:`, err.message);
+    } else {
+      console.log(`[PBX-Admin] SQLite Database opened successfully: ${DB_PATH}`);
     }
   });
-  insertMany(initialSubscribers);
+} catch (err) {
+  console.error('[PBX-Admin] Fatal error opening database:', err);
 }
 
-// ==========================================
+// Promisified database helpers
+function dbRun(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function(err) {
+      if (err) return reject(err);
+      resolve({ lastID: this.lastID, changes: this.changes });
+    });
+  });
+}
+
+function dbAll(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, params, (err, rows) => {
+      if (err) return reject(err);
+      resolve(rows || []);
+    });
+  });
+}
+
+function dbGet(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => {
+      if (err) return reject(err);
+      resolve(row);
+    });
+  });
+}
+
+function dbExec(sql) {
+  return new Promise((resolve, reject) => {
+    db.exec(sql, (err) => {
+      if (err) return reject(err);
+      resolve();
+    });
+  });
+}
+
 // Dynamic PJSIP Endpoints Generator
-// ==========================================
-function syncEndpointsFile() {
+async function syncEndpointsFile() {
   try {
-    const rows = db.prepare('SELECT * FROM subscribers WHERE is_system = 0 ORDER BY CAST(extension AS INTEGER) ASC, extension ASC').all();
+    const rows = await dbAll('SELECT * FROM subscribers WHERE is_system = 0 ORDER BY CAST(extension AS INTEGER) ASC, extension ASC');
 
     const outputParts = [];
 
@@ -145,13 +156,11 @@ rtp_timeout_hold=60
 
     const finalContent = outputParts.join('\n');
 
-    // Ensure target directory exists
     const targetDir = path.dirname(PJSIP_ENDPOINTS_PATH);
     if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+      try { fs.mkdirSync(targetDir, { recursive: true }); } catch (_) {}
     }
 
-    // Direct write to avoid Docker bind mount EBUSY errors
     fs.writeFileSync(PJSIP_ENDPOINTS_PATH, finalContent, 'utf8');
     console.log(`[PBX-Admin] Successfully synchronized ${rows.length} endpoints to ${PJSIP_ENDPOINTS_PATH}`);
     return true;
@@ -161,12 +170,47 @@ rtp_timeout_hold=60
   }
 }
 
-// Initial sync on startup
-try {
-  syncEndpointsFile();
-} catch (err) {
-  console.error('[PBX-Admin] Startup sync error:', err.message);
+// Database initialization & initial sync
+async function initDatabase() {
+  try {
+    await dbExec(`
+      CREATE TABLE IF NOT EXISTS subscribers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        extension TEXT UNIQUE NOT NULL,
+        name TEXT,
+        password TEXT NOT NULL,
+        context TEXT DEFAULT 'internal',
+        qualify_frequency INTEGER DEFAULT 30,
+        max_contacts INTEGER DEFAULT 1,
+        is_system INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    const countRow = await dbGet('SELECT COUNT(*) as count FROM subscribers');
+    if (!countRow || countRow.count === 0) {
+      console.log('[PBX-Admin] Initializing SQLite database with default subscribers (1001-1004)...');
+      const initial = [
+        ['1001', 'Cisco SPA122 (1001)', 'jbjqnazUkiXHvv1E', 'internal', 0, 1, 0],
+        ['1002', 'Абонент 1002', 'oMSEEShkUz2LPIKA', 'internal', 30, 1, 0],
+        ['1003', 'Абонент 1003', 'RRbNHcsPuYHOBFK2', 'internal', 30, 1, 0],
+        ['1004', 'Абонент 1004', 'uoFD0iy2ifk1R8Yj', 'internal', 30, 1, 0]
+      ];
+      for (const sub of initial) {
+        await dbRun(`
+          INSERT INTO subscribers (extension, name, password, context, qualify_frequency, max_contacts, is_system)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `, sub);
+      }
+    }
+
+    await syncEndpointsFile();
+  } catch (err) {
+    console.error('[PBX-Admin] Database initialization error:', err.message);
+  }
 }
+
+initDatabase();
 
 // ==========================================
 // Asterisk AMI Client
@@ -458,7 +502,7 @@ app.get('/api/auth/me', (req, res) => {
 // ------------------------------------------
 app.get('/api/subscribers', requireAuth, async (req, res) => {
   try {
-    const rows = db.prepare('SELECT * FROM subscribers WHERE is_system = 0 ORDER BY CAST(extension AS INTEGER) ASC, extension ASC').all();
+    const rows = await dbAll('SELECT * FROM subscribers WHERE is_system = 0 ORDER BY CAST(extension AS INTEGER) ASC, extension ASC');
 
     let statuses = {};
     try {
@@ -533,7 +577,7 @@ app.post('/api/subscribers', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Имя tg2sip зарезервировано системой' });
     }
 
-    const existing = db.prepare('SELECT id FROM subscribers WHERE extension = ?').get(extStr);
+    const existing = await dbGet('SELECT id FROM subscribers WHERE extension = ?', [extStr]);
     if (existing) {
       return res.status(400).json({ error: `Абонент с номером ${extStr} уже существует` });
     }
@@ -544,19 +588,19 @@ app.post('/api/subscribers', requireAuth, async (req, res) => {
     const subQualify = qualifyFrequency !== undefined ? parseInt(qualifyFrequency, 10) : 30;
     const subMaxContacts = maxContacts ? parseInt(maxContacts, 10) : 1;
 
-    const result = db.prepare(`
+    const result = await dbRun(`
       INSERT INTO subscribers (extension, name, password, context, qualify_frequency, max_contacts, is_system)
       VALUES (?, ?, ?, ?, ?, ?, 0)
-    `).run(extStr, subName, subPassword, subContext, subQualify, subMaxContacts);
+    `, [extStr, subName, subPassword, subContext, subQualify, subMaxContacts]);
 
     // Sync to config/pjsip_endpoints.conf
-    syncEndpointsFile();
+    await syncEndpointsFile();
 
     // Trigger PJSIP reload via Asterisk AMI
     const reloadResult = await ami.reloadPJSIP();
 
     const createdSub = {
-      id: String(result.lastInsertRowid),
+      id: String(result.lastID),
       extension: extStr,
       name: subName,
       password: subPassword,
@@ -585,7 +629,7 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'tg2sip является системным абонентом и защищен от изменений' });
     }
 
-    const sub = db.prepare('SELECT * FROM subscribers WHERE id = ? OR extension = ?').get(id, id);
+    const sub = await dbGet('SELECT * FROM subscribers WHERE id = ? OR extension = ?', [id, id]);
     if (!sub) {
       return res.status(404).json({ error: 'Абонент не найден' });
     }
@@ -596,7 +640,7 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
       if (!/^\d{3,6}$/.test(extStr)) {
         return res.status(400).json({ error: 'Новый номер должен состоять из 3-6 цифр' });
       }
-      const existing = db.prepare('SELECT id FROM subscribers WHERE extension = ? AND id != ?').get(extStr, sub.id);
+      const existing = await dbGet('SELECT id FROM subscribers WHERE extension = ? AND id != ?', [extStr, sub.id]);
       if (existing) {
         return res.status(400).json({ error: `Абонент с номером ${extStr} уже существует` });
       }
@@ -608,14 +652,14 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
     const updatedQualify = qualifyFrequency !== undefined ? parseInt(qualifyFrequency, 10) : sub.qualify_frequency;
     const updatedMaxContacts = maxContacts !== undefined ? parseInt(maxContacts, 10) : sub.max_contacts;
 
-    db.prepare(`
+    await dbRun(`
       UPDATE subscribers
       SET extension = ?, name = ?, password = ?, qualify_frequency = ?, max_contacts = ?
       WHERE id = ?
-    `).run(targetExt, updatedName, updatedPassword, updatedQualify, updatedMaxContacts, sub.id);
+    `, [targetExt, updatedName, updatedPassword, updatedQualify, updatedMaxContacts, sub.id]);
 
     // Sync to config/pjsip_endpoints.conf
-    syncEndpointsFile();
+    await syncEndpointsFile();
 
     // Trigger PJSIP reload via Asterisk AMI
     const reloadResult = await ami.reloadPJSIP();
@@ -646,15 +690,15 @@ app.delete('/api/subscribers/:id', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'tg2sip является системным абонентом и не может быть удален' });
     }
 
-    const sub = db.prepare('SELECT * FROM subscribers WHERE id = ? OR extension = ?').get(id, id);
+    const sub = await dbGet('SELECT * FROM subscribers WHERE id = ? OR extension = ?', [id, id]);
     if (!sub) {
       return res.status(404).json({ error: 'Абонент не найден' });
     }
 
-    db.prepare('DELETE FROM subscribers WHERE id = ?').run(sub.id);
+    await dbRun('DELETE FROM subscribers WHERE id = ?', [sub.id]);
 
     // Sync to config/pjsip_endpoints.conf
-    syncEndpointsFile();
+    await syncEndpointsFile();
 
     // Trigger PJSIP reload via Asterisk AMI
     const reloadResult = await ami.reloadPJSIP();
@@ -671,7 +715,7 @@ app.delete('/api/subscribers/:id', requireAuth, async (req, res) => {
 
 app.post('/api/reload', requireAuth, async (req, res) => {
   try {
-    syncEndpointsFile();
+    await syncEndpointsFile();
     const result = await ami.reloadPJSIP();
     res.json(result);
   } catch (err) {
