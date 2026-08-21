@@ -1,13 +1,22 @@
-// Asterisk PBX Web Manager - Frontend Logic
+// Asterisk PBX Web Manager - Frontend Logic & Dashboard Analytics
 (function() {
   let subscribers = [];
+  let statsData = null;
   let serverInfo = { domain: 'pbx.gidcam.online', sipHost: '2.26.124.211', sipPort: '51843' };
   let currentFilter = 'all';
   let searchQuery = '';
   let deleteTargetId = null;
   let statusPollInterval = null;
+  let callsChartInstance = null;
 
-  // DOM Elements
+  // Selected periods for KPIs
+  const kpiPeriods = {
+    calls: 'today',
+    duration: 'today',
+    avg: 'today'
+  };
+
+  // DOM Elements - Auth & Views
   const authView = document.getElementById('authView');
   const dashboardView = document.getElementById('dashboardView');
   const loginForm = document.getElementById('loginForm');
@@ -15,6 +24,43 @@
   const logoutBtn = document.getElementById('logoutBtn');
   const userBadge = document.getElementById('userBadge');
 
+  // DOM Elements - Navigation Tabs
+  const tabBtnDashboard = document.getElementById('tabBtnDashboard');
+  const tabBtnSubscribers = document.getElementById('tabBtnSubscribers');
+  const tabDashboardContent = document.getElementById('tabDashboardContent');
+  const tabSubscribersContent = document.getElementById('tabSubscribersContent');
+  const navSubscribersBadge = document.getElementById('navSubscribersBadge');
+
+  // DOM Elements - Live Clock
+  const liveClockText = document.getElementById('liveClockText');
+
+  // DOM Elements - Dashboard Stats
+  const dashSipHost = document.getElementById('dashSipHost');
+  const dashUptime = document.getElementById('dashUptime');
+
+  const kpiCallsTotal = document.getElementById('kpiCallsTotal');
+  const kpiCallsRate = document.getElementById('kpiCallsRate');
+  const kpiCallsBreakdown = document.getElementById('kpiCallsBreakdown');
+
+  const kpiDurationTotal = document.getElementById('kpiDurationTotal');
+  const kpiDurationSub = document.getElementById('kpiDurationSub');
+
+  const kpiAvgDuration = document.getElementById('kpiAvgDuration');
+  const kpiAvgSub = document.getElementById('kpiAvgSub');
+
+  const kpiOnlineRatio = document.getElementById('kpiOnlineRatio');
+  const kpiOnlineNames = document.getElementById('kpiOnlineNames');
+
+  const dirInternalCount = document.getElementById('dirInternalCount');
+  const dirInternalBar = document.getElementById('dirInternalBar');
+  const dirTgCount = document.getElementById('dirTgCount');
+  const dirTgBar = document.getElementById('dirTgBar');
+  const effRateNumber = document.getElementById('effRateNumber');
+
+  const cdrTableBody = document.getElementById('cdrTableBody');
+  const refreshCdrBtn = document.getElementById('refreshCdrBtn');
+
+  // DOM Elements - Subscribers Tab
   const subscribersList = document.getElementById('subscribersList');
   const emptyState = document.getElementById('emptyState');
   const searchInput = document.getElementById('searchInput');
@@ -22,10 +68,6 @@
   const refreshStatusBtn = document.getElementById('refreshStatusBtn');
   const openAddModalBtn = document.getElementById('openAddModalBtn');
 
-  // Stats Elements
-  const totalSubscribersCount = document.getElementById('totalSubscribersCount');
-  const onlineSubscribersCount = document.getElementById('onlineSubscribersCount');
-  const sipServerAddress = document.getElementById('sipServerAddress');
   const countAll = document.getElementById('countAll');
   const countOnline = document.getElementById('countOnline');
   const countOffline = document.getElementById('countOffline');
@@ -56,7 +98,7 @@
   const toastContainer = document.getElementById('toastContainer');
 
   // ==========================================
-  // Helper: Toast Notifications
+  // Toast Notifications & Helpers
   // ==========================================
   function showToast(message, type = 'success') {
     const toast = document.createElement('div');
@@ -86,14 +128,27 @@
       .replace(/"/g, '&quot;');
   }
 
-  function generateRandomPassword(prefix = '') {
+  function generateRandomPassword(length = 16) {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
     let result = '';
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < length; i++) {
       result += chars.charAt(Math.floor(Math.random() * chars.length));
     }
-    return prefix ? `${prefix}_${result}` : result;
+    return result;
   }
+
+  // ==========================================
+  // Live Clock
+  // ==========================================
+  function updateLiveClock() {
+    if (!liveClockText) return;
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const timeStr = now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    liveClockText.textContent = `${dateStr} ${timeStr}`;
+  }
+  setInterval(updateLiveClock, 1000);
+  updateLiveClock();
 
   // ==========================================
   // API Fetch Wrapper
@@ -123,6 +178,29 @@
   }
 
   // ==========================================
+  // Navigation Tabs Switching
+  // ==========================================
+  function switchTab(tabName) {
+    if (tabName === 'dashboard') {
+      tabBtnDashboard.classList.add('active');
+      tabBtnSubscribers.classList.remove('active');
+      tabDashboardContent.classList.add('active');
+      tabSubscribersContent.classList.remove('active');
+      loadStats();
+    } else if (tabName === 'subscribers') {
+      tabBtnSubscribers.classList.add('active');
+      tabBtnDashboard.classList.remove('active');
+      tabSubscribersContent.classList.add('active');
+      tabDashboardContent.classList.remove('active');
+      loadSubscribers();
+    }
+    localStorage.setItem('pbx_active_tab', tabName);
+  }
+
+  tabBtnDashboard.addEventListener('click', () => switchTab('dashboard'));
+  tabBtnSubscribers.addEventListener('click', () => switchTab('subscribers'));
+
+  // ==========================================
   // Auth Flow
   // ==========================================
   async function checkAuth() {
@@ -134,10 +212,13 @@
         }
         if (data.serverInfo) {
           serverInfo = data.serverInfo;
-          updateServerInfoUI();
         }
         showDashboardScreen();
+
+        const savedTab = localStorage.getItem('pbx_active_tab') || 'dashboard';
+        switchTab(savedTab);
         loadSubscribers();
+        loadStats();
       } else {
         showAuthScreen();
       }
@@ -156,9 +237,11 @@
     authView.classList.add('hidden');
     dashboardView.classList.remove('hidden');
     
-    // Start auto poll every 15s
     if (statusPollInterval) clearInterval(statusPollInterval);
-    statusPollInterval = setInterval(loadSubscribersStatusOnly, 15000);
+    statusPollInterval = setInterval(() => {
+      loadSubscribersStatusOnly();
+      loadStats();
+    }, 15000);
   }
 
   loginForm.addEventListener('submit', async (e) => {
@@ -181,7 +264,9 @@
       }
       userBadge.textContent = data.user?.username || username;
       showDashboardScreen();
+      switchTab('dashboard');
       loadSubscribers();
+      loadStats();
       showToast('Успешный вход в систему', 'success');
     } catch (err) {
       loginError.textContent = err.message;
@@ -201,23 +286,259 @@
   });
 
   // ==========================================
-  // Data Loading & Rendering
+  // Tab 1: Statistics & Analytics Loading
   // ==========================================
-  function updateServerInfoUI() {
-    if (sipServerAddress && serverInfo.sipHost && serverInfo.sipPort) {
-      sipServerAddress.textContent = `${serverInfo.sipHost}:${serverInfo.sipPort}`;
+  async function loadStats() {
+    try {
+      const data = await apiFetch('/api/stats');
+      statsData = data;
+      renderStatsUI();
+    } catch (err) {
+      console.warn('Stats fetch error:', err.message);
     }
   }
 
+  function renderStatsUI() {
+    if (!statsData) return;
+
+    const { summary, chart, recentCalls, serverInfo: sInfo } = statsData;
+
+    // Header Status
+    if (dashSipHost && sInfo) {
+      dashSipHost.textContent = `${sInfo.sipHost}:${sInfo.sipPort}`;
+    }
+    if (dashUptime && sInfo) {
+      dashUptime.textContent = sInfo.uptime;
+    }
+
+    // KPI 1: Calls
+    const callsPeriodData = summary[kpiPeriods.calls] || summary.today;
+    kpiCallsTotal.textContent = callsPeriodData.total;
+    const rateNum = callsPeriodData.total > 0 ? Math.round((callsPeriodData.answered / callsPeriodData.total) * 100) : 0;
+    kpiCallsRate.textContent = `${rateNum}% отв.`;
+    kpiCallsBreakdown.textContent = `${callsPeriodData.answered} отвечено • ${callsPeriodData.missed} пропущено`;
+
+    // KPI 2: Duration
+    const durPeriodData = summary[kpiPeriods.duration] || summary.today;
+    kpiDurationTotal.textContent = durPeriodData.formattedDuration;
+    kpiDurationSub.textContent = `Период: ${getPeriodLabel(kpiPeriods.duration)}`;
+
+    // KPI 3: Avg Duration
+    const avgPeriodData = summary[kpiPeriods.avg] || summary.today;
+    kpiAvgDuration.textContent = `${avgPeriodData.avgDuration} мин`;
+    kpiAvgSub.textContent = `Среднее время на линии`;
+
+    // KPI 4: Online ratio
+    const onlineCount = subscribers.filter(s => s.status?.online && !s.isProtected).length;
+    const totalCount = subscribers.filter(s => !s.isProtected).length;
+    kpiOnlineRatio.textContent = `${onlineCount} / ${totalCount}`;
+    const onlineNames = subscribers.filter(s => s.status?.online && !s.isProtected).map(s => s.extension);
+    kpiOnlineNames.textContent = onlineNames.length > 0 ? `Активны: ${onlineNames.join(', ')}` : 'Нет активных регистраций';
+
+    // Highlights & Directions
+    let intCount = 0, tgCount = 0;
+    for (const c of recentCalls) {
+      if (c.isTg) tgCount++;
+      else intCount++;
+    }
+    const totDir = intCount + tgCount || 1;
+    const intPct = Math.round((intCount / totDir) * 100);
+    const tgPct = 100 - intPct;
+
+    if (dirInternalCount) dirInternalCount.textContent = `${intCount} зв. (${intPct}%)`;
+    if (dirInternalBar) dirInternalBar.style.width = `${intPct}%`;
+    if (dirTgCount) dirTgCount.textContent = `${tgCount} зв. (${tgPct}%)`;
+    if (dirTgBar) dirTgBar.style.width = `${tgPct}%`;
+
+    const overallAnswerRate = summary.month.total > 0 
+      ? Math.round((summary.month.answered / summary.month.total) * 100)
+      : (summary.today.total > 0 ? Math.round((summary.today.answered / summary.today.total) * 100) : 100);
+    if (effRateNumber) effRateNumber.textContent = `${overallAnswerRate}%`;
+
+    // Render Chart.js
+    renderCallsChart(chart);
+
+    // Render Recent Calls Table
+    renderRecentCallsTable(recentCalls);
+  }
+
+  function getPeriodLabel(periodKey) {
+    if (periodKey === 'today') return 'Сегодня';
+    if (periodKey === 'week') return 'За 7 дней';
+    if (periodKey === 'month') return 'За 30 дней';
+    return 'Сегодня';
+  }
+
+  // KPI Period buttons listener
+  document.querySelectorAll('.kpi-period-toggle').forEach(group => {
+    const target = group.getAttribute('data-target');
+    group.querySelectorAll('.kpi-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        group.querySelectorAll('.kpi-btn').forEach(b => b.classList.remove('active'));
+        e.currentTarget.classList.add('active');
+        const period = e.currentTarget.getAttribute('data-period');
+        kpiPeriods[target] = period;
+        renderStatsUI();
+      });
+    });
+  });
+
+  // Chart Rendering
+  function renderCallsChart(chartData) {
+    const ctx = document.getElementById('callsHistoryChart');
+    if (!ctx || !window.Chart) return;
+
+    if (callsChartInstance) {
+      callsChartInstance.data.labels = chartData.labels;
+      callsChartInstance.data.datasets[0].data = chartData.answered;
+      callsChartInstance.data.datasets[1].data = chartData.missed;
+      callsChartInstance.data.datasets[2].data = chartData.durationMinutes;
+      callsChartInstance.update();
+      return;
+    }
+
+    callsChartInstance = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: chartData.labels,
+        datasets: [
+          {
+            label: 'Отвеченные',
+            data: chartData.answered,
+            backgroundColor: 'rgba(59, 130, 246, 0.75)',
+            borderColor: '#3b82f6',
+            borderWidth: 1,
+            borderRadius: 4,
+            yAxisID: 'y'
+          },
+          {
+            label: 'Пропущенные',
+            data: chartData.missed,
+            backgroundColor: 'rgba(239, 68, 68, 0.75)',
+            borderColor: '#ef4444',
+            borderWidth: 1,
+            borderRadius: 4,
+            yAxisID: 'y'
+          },
+          {
+            type: 'line',
+            label: 'Длительность (мин)',
+            data: chartData.durationMinutes,
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+            borderWidth: 2,
+            tension: 0.35,
+            fill: true,
+            yAxisID: 'y1',
+            pointRadius: 3,
+            pointHoverRadius: 5
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: {
+          mode: 'index',
+          intersect: false
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#0f172a',
+            titleColor: '#fff',
+            bodyColor: '#cbd5e1',
+            borderColor: '#334155',
+            borderWidth: 1,
+            padding: 10,
+            boxPadding: 4,
+            usePointStyle: true
+          }
+        },
+        scales: {
+          x: {
+            grid: { color: 'rgba(255, 255, 255, 0.04)' },
+            ticks: { color: '#64748b', font: { family: 'Inter', size: 11 } }
+          },
+          y: {
+            type: 'linear',
+            display: true,
+            position: 'left',
+            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+            ticks: { color: '#64748b', font: { family: 'Inter', size: 11 }, precision: 0 },
+            title: { display: true, text: 'Звонки', color: '#64748b', font: { size: 10 } }
+          },
+          y1: {
+            type: 'linear',
+            display: true,
+            position: 'right',
+            grid: { drawOnChartArea: false },
+            ticks: { color: '#10b981', font: { family: 'Inter', size: 11 }, precision: 0 },
+            title: { display: true, text: 'Минуты', color: '#10b981', font: { size: 10 } }
+          }
+        }
+      }
+    });
+  }
+
+  // Recent CDR Table Rendering
+  function renderRecentCallsTable(recentCalls) {
+    if (!cdrTableBody) return;
+
+    if (!recentCalls || recentCalls.length === 0) {
+      cdrTableBody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-muted">Записей звонков пока нет</td></tr>`;
+      return;
+    }
+
+    cdrTableBody.innerHTML = recentCalls.map(call => {
+      const isAns = String(call.disposition || '').toUpperCase() === 'ANSWERED';
+      const isBusy = String(call.disposition || '').toUpperCase() === 'BUSY';
+      
+      let dispHtml = '';
+      if (isAns) {
+        dispHtml = `<span class="badge-disposition disp-answered"><span class="status-dot" style="background:#10b981"></span>Отвечен</span>`;
+      } else if (isBusy) {
+        dispHtml = `<span class="badge-disposition disp-busy"><span class="status-dot" style="background:#f59e0b"></span>Занято</span>`;
+      } else {
+        dispHtml = `<span class="badge-disposition disp-failed"><span class="status-dot" style="background:#ef4444"></span>Нет ответа</span>`;
+      }
+
+      const routeHtml = call.isTg 
+        ? `<span class="badge-route route-tg">📱 Telegram</span>`
+        : `<span class="badge-route route-internal">📞 Внутренний</span>`;
+
+      return `
+        <tr>
+          <td class="mono text-muted text-sm">${escapeHtml(call.calldate)}</td>
+          <td><strong class="mono" style="color:#fff">${escapeHtml(call.src)}</strong> <span class="text-xs text-muted">${escapeHtml(call.clid !== call.src ? '(' + call.clid + ')' : '')}</span></td>
+          <td><strong class="mono" style="color:#60a5fa">${escapeHtml(call.dst)}</strong></td>
+          <td>${routeHtml}</td>
+          <td>${dispHtml}</td>
+          <td class="mono font-semibold" style="color:#e2e8f0">${escapeHtml(call.formattedDuration)}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  if (refreshCdrBtn) {
+    refreshCdrBtn.addEventListener('click', () => {
+      loadStats();
+      showToast('Журнал вызовов обновлен');
+    });
+  }
+
+  // ==========================================
+  // Tab 2: Subscribers Management
+  // ==========================================
   async function loadSubscribers() {
     try {
       const data = await apiFetch('/api/subscribers');
       subscribers = data.subscribers || [];
       if (data.serverInfo) {
         serverInfo = data.serverInfo;
-        updateServerInfoUI();
       }
       renderSubscribers();
+      if (statsData) renderStatsUI();
     } catch (err) {
       showToast('Ошибка загрузки абонентов: ' + err.message, 'error');
     }
@@ -232,13 +553,10 @@
   }
 
   function renderSubscribers() {
-    // Filter
     let filtered = subscribers.filter(s => {
-      // Status filter
       if (currentFilter === 'online' && !s.status?.online) return false;
       if (currentFilter === 'offline' && (s.status?.online || s.isProtected)) return false;
 
-      // Search filter
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
         const extMatch = String(s.extension).toLowerCase().includes(q);
@@ -249,16 +567,14 @@
       return true;
     });
 
-    // Update Counts
     const onlineCount = subscribers.filter(s => s.status?.online && !s.isProtected).length;
     const offlineCount = subscribers.filter(s => !s.status?.online && !s.isProtected).length;
     const totalCount = subscribers.filter(s => !s.isProtected).length;
 
-    totalSubscribersCount.textContent = totalCount;
-    onlineSubscribersCount.textContent = onlineCount;
-    countAll.textContent = subscribers.length;
-    countOnline.textContent = subscribers.filter(s => s.status?.online).length;
-    countOffline.textContent = offlineCount;
+    if (countAll) countAll.textContent = subscribers.length;
+    if (countOnline) countOnline.textContent = subscribers.filter(s => s.status?.online).length;
+    if (countOffline) countOffline.textContent = offlineCount;
+    if (navSubscribersBadge) navSubscribersBadge.textContent = `${onlineCount}/${totalCount}`;
 
     if (filtered.length === 0) {
       subscribersList.innerHTML = '';
@@ -368,7 +684,6 @@
   }
 
   function attachCardEventListeners() {
-    // Password toggle
     document.querySelectorAll('[data-action="toggle-pass"]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const mask = e.currentTarget.closest('.detail-val').querySelector('.password-mask');
@@ -381,7 +696,6 @@
       });
     });
 
-    // Copy password
     document.querySelectorAll('[data-copy]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const text = e.currentTarget.getAttribute('data-copy');
@@ -390,7 +704,6 @@
       });
     });
 
-    // Open SIP Info Modal
     document.querySelectorAll('[data-action="sip-info"]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const ext = e.currentTarget.getAttribute('data-ext');
@@ -399,7 +712,6 @@
       });
     });
 
-    // Open Edit Modal
     document.querySelectorAll('[data-action="edit"]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const id = e.currentTarget.getAttribute('data-id');
@@ -407,7 +719,6 @@
       });
     });
 
-    // Open Delete Modal
     document.querySelectorAll('[data-action="delete"]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const id = e.currentTarget.getAttribute('data-id');
@@ -425,7 +736,6 @@
     if (modal) modal.classList.add('hidden');
   }
 
-  // Global close button listener
   document.querySelectorAll('[data-close-modal]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       const modalId = e.currentTarget.getAttribute('data-close-modal');
@@ -433,7 +743,6 @@
     });
   });
 
-  // Light dismiss on backdrop click
   document.querySelectorAll('.modal-backdrop').forEach(modal => {
     modal.addEventListener('click', (e) => {
       if (e.target === modal) {
@@ -442,9 +751,7 @@
     });
   });
 
-  // Open Add Modal
   openAddModalBtn.addEventListener('click', () => {
-    // Find next free extension (e.g. max + 1)
     const numericExts = subscribers
       .map(s => parseInt(s.extension, 10))
       .filter(n => !isNaN(n) && n >= 1000 && n < 9999);
@@ -452,7 +759,7 @@
     const nextExt = numericExts.length > 0 ? Math.max(...numericExts) + 1 : 1005;
     
     addExtensionInput.value = nextExt;
-    addPasswordInput.value = generateRandomPassword(`Pass${nextExt}`);
+    addPasswordInput.value = generateRandomPassword(16);
     document.getElementById('addName').value = `Абонент ${nextExt}`;
     document.getElementById('addQualify').value = '30';
     document.getElementById('addMaxContacts').value = '1';
@@ -462,8 +769,7 @@
   });
 
   generatePassBtn.addEventListener('click', () => {
-    const ext = addExtensionInput.value.trim() || 'SIP';
-    addPasswordInput.value = generateRandomPassword(`Pass${ext}`);
+    addPasswordInput.value = generateRandomPassword(16);
   });
 
   addSubscriberForm.addEventListener('submit', async (e) => {
@@ -478,7 +784,7 @@
       const qualifyFrequency = parseInt(document.getElementById('addQualify').value, 10);
       const maxContacts = parseInt(document.getElementById('addMaxContacts').value, 10);
 
-      const res = await apiFetch('/api/subscribers', {
+      await apiFetch('/api/subscribers', {
         method: 'POST',
         body: JSON.stringify({ extension, name, password, qualifyFrequency, maxContacts })
       });
@@ -493,7 +799,6 @@
     }
   });
 
-  // Open Edit Modal
   function openEditModal(id) {
     const sub = subscribers.find(s => s.id === id || s.extension === id);
     if (!sub) return;
@@ -510,8 +815,7 @@
   }
 
   editGeneratePassBtn.addEventListener('click', () => {
-    const ext = editExtensionInput.value.trim() || 'SIP';
-    editPasswordInput.value = generateRandomPassword(`Pass${ext}`);
+    editPasswordInput.value = generateRandomPassword(16);
   });
 
   editSubscriberForm.addEventListener('submit', async (e) => {
@@ -542,7 +846,6 @@
     }
   });
 
-  // Open Delete Modal
   function openDeleteModal(id, name) {
     deleteTargetId = id;
     deleteExtName.textContent = `${name} (${id})`;
@@ -566,7 +869,6 @@
     }
   });
 
-  // Open SIP Info Modal
   function openSipInfoModal(extension, password) {
     document.getElementById('sipServerVal').textContent = serverInfo.sipHost || '2.26.124.211';
     document.getElementById('sipPortVal').textContent = serverInfo.sipPort || '51843';
@@ -575,7 +877,6 @@
     sipInfoModal.classList.remove('hidden');
   }
 
-  // Copy helper inside SIP info modal
   document.querySelectorAll('[data-copy-target]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       const targetId = e.currentTarget.getAttribute('data-copy-target');
@@ -587,18 +888,17 @@
     });
   });
 
-  // ==========================================
   // PJSIP Manual Reload
-  // ==========================================
   pjsipReloadBtn.addEventListener('click', async () => {
     const icon = pjsipReloadBtn.querySelector('.spin-icon');
     icon.classList.add('spin');
     pjsipReloadBtn.disabled = true;
 
     try {
-      const res = await apiFetch('/api/reload', { method: 'POST' });
+      await apiFetch('/api/reload', { method: 'POST' });
       showToast('PJSIP успешно перезагружен', 'success');
       loadSubscribers();
+      loadStats();
     } catch (err) {
       showToast('Ошибка перезагрузки: ' + err.message, 'error');
     } finally {
@@ -612,9 +912,7 @@
     showToast('Статусы абонентов обновлены');
   });
 
-  // ==========================================
   // Search & Filter Tabs
-  // ==========================================
   searchInput.addEventListener('input', (e) => {
     searchQuery = e.target.value.trim();
     renderSubscribers();
@@ -629,7 +927,6 @@
     });
   });
 
-  // Keyboard shortcut: Escape to close open modal
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(modal => {
@@ -638,6 +935,5 @@
     }
   });
 
-  // Start initialization
   checkAuth();
 })();

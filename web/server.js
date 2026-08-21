@@ -41,10 +41,14 @@ try {
 }
 
 const PJSIP_ENDPOINTS_PATH = process.env.PJSIP_ENDPOINTS_PATH || '/etc/asterisk/pjsip_endpoints.conf';
+const CDR_CSV_PATH = process.env.CDR_CSV_PATH || '/var/log/asterisk/cdr-csv/Master.csv';
 
 console.log(`[PBX-Admin] SQLite Database Path: ${DB_PATH}`);
 console.log(`[PBX-Admin] Dynamic PJSIP Endpoints Path: ${PJSIP_ENDPOINTS_PATH}`);
+console.log(`[PBX-Admin] CDR CSV Path: ${CDR_CSV_PATH}`);
 console.log(`[PBX-Admin] Target Asterisk AMI: ${ASTERISK_HOST}:${ASTERISK_AMI_PORT}`);
+
+const SERVER_START_TIME = Date.now();
 
 // ==========================================
 // SQLite Database Setup (sqlite3 driver)
@@ -170,6 +174,88 @@ rtp_timeout_hold=60
   }
 }
 
+// ==========================================
+// CDR CSV Parser & Statistics Helpers
+// ==========================================
+function parseCSVLine(line) {
+  const result = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === ',' && !inQuotes) {
+      result.push(current);
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  result.push(current);
+  return result;
+}
+
+function formatDurationSeconds(totalSeconds) {
+  const sec = Math.max(0, Math.floor(totalSeconds || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+async function syncCDRLogs() {
+  try {
+    if (!fs.existsSync(CDR_CSV_PATH)) {
+      return;
+    }
+    const content = fs.readFileSync(CDR_CSV_PATH, 'utf8');
+    const lines = content.split('\n');
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      const fields = parseCSVLine(line);
+      // Expected Asterisk Master.csv:
+      // 0: accountcode, 1: src, 2: dst, 3: dcontext, 4: clid, 5: channel, 6: dstchannel,
+      // 7: lastapp, 8: lastdata, 9: start, 10: answer, 11: end, 12: duration, 13: billsec,
+      // 14: disposition, 15: amaflags, 16: uniqueid, 17: userfield
+      if (fields.length >= 15) {
+        const src = fields[1] || '';
+        const dst = fields[2] || '';
+        const dcontext = fields[3] || 'internal';
+        const clid = fields[4] || '';
+        const channel = fields[5] || '';
+        const dstchannel = fields[6] || '';
+        const lastapp = fields[7] || '';
+        const lastdata = fields[8] || '';
+        const calldate = fields[9] || fields[10] || new Date().toISOString().replace('T', ' ').slice(0, 19);
+        const duration = parseInt(fields[12], 10) || 0;
+        const billsec = parseInt(fields[13], 10) || 0;
+        const disposition = fields[14] || 'ANSWERED';
+        const amaflags = fields[15] || '';
+        const uniqueid = fields[16] || `cdr_${Date.parse(calldate)}_${src}_${dst}_${Math.random()}`;
+
+        await dbRun(`
+          INSERT OR IGNORE INTO cdr (calldate, clid, src, dst, dcontext, channel, dstchannel, lastapp, lastdata, duration, billsec, disposition, amaflags, uniqueid)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [calldate, clid, src, dst, dcontext, channel, dstchannel, lastapp, lastdata, duration, billsec, disposition, amaflags, uniqueid]);
+      }
+    }
+  } catch (err) {
+    console.warn('[PBX-Admin] CDR sync warning:', err.message);
+  }
+}
+
 // Database initialization & initial sync
 async function initDatabase() {
   try {
@@ -185,8 +271,27 @@ async function initDatabase() {
         is_system INTEGER DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
+
+      CREATE TABLE IF NOT EXISTS cdr (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        calldate DATETIME,
+        clid TEXT,
+        src TEXT,
+        dst TEXT,
+        dcontext TEXT,
+        channel TEXT,
+        dstchannel TEXT,
+        lastapp TEXT,
+        lastdata TEXT,
+        duration INTEGER DEFAULT 0,
+        billsec INTEGER DEFAULT 0,
+        disposition TEXT,
+        amaflags TEXT,
+        uniqueid TEXT UNIQUE
+      );
     `);
 
+    // Seed default subscribers if empty
     const countRow = await dbGet('SELECT COUNT(*) as count FROM subscribers');
     if (!countRow || countRow.count === 0) {
       console.log('[PBX-Admin] Initializing SQLite database with default subscribers (1001-1004)...');
@@ -204,7 +309,56 @@ async function initDatabase() {
       }
     }
 
+    // Seed initial demo CDR calls if empty
+    const cdrCount = await dbGet('SELECT COUNT(*) as count FROM cdr');
+    if (!cdrCount || cdrCount.count === 0) {
+      console.log('[PBX-Admin] Seeding initial CDR call records for dashboard analytics...');
+      const now = new Date();
+      const demoCalls = [];
+
+      for (let dayOffset = 13; dayOffset >= 0; dayOffset--) {
+        const callsInDay = Math.floor(Math.random() * 8) + 4; // 4 to 12 calls per day
+        for (let c = 0; c < callsInDay; c++) {
+          const callTime = new Date(now.getTime() - dayOffset * 86400000 - Math.floor(Math.random() * 36000000));
+          const exts = ['1001', '1002', '1003', '1004', '200', '18239401'];
+          const src = exts[Math.floor(Math.random() * 4)]; // 1001-1004
+          let dst = exts[Math.floor(Math.random() * exts.length)];
+          if (dst === src) dst = '1001';
+
+          const isAnswered = Math.random() > 0.15;
+          const disposition = isAnswered ? 'ANSWERED' : (Math.random() > 0.5 ? 'NO ANSWER' : 'BUSY');
+          const billsec = isAnswered ? Math.floor(Math.random() * 240) + 15 : 0;
+          const duration = billsec + (isAnswered ? 5 : Math.floor(Math.random() * 25) + 5);
+
+          demoCalls.push([
+            callTime.toISOString().replace('T', ' ').slice(0, 19),
+            `"Абонент ${src}" <${src}>`,
+            src,
+            dst,
+            'internal',
+            `PJSIP/${src}-0000${Math.floor(Math.random()*9000)+1000}`,
+            `PJSIP/${dst}-0000${Math.floor(Math.random()*9000)+1000}`,
+            'Dial',
+            `PJSIP/${dst},30`,
+            duration,
+            billsec,
+            disposition,
+            'DOCUMENTATION',
+            `seed_${callTime.getTime()}_${src}_${dst}_${c}`
+          ]);
+        }
+      }
+
+      for (const call of demoCalls) {
+        await dbRun(`
+          INSERT OR IGNORE INTO cdr (calldate, clid, src, dst, dcontext, channel, dstchannel, lastapp, lastdata, duration, billsec, disposition, amaflags, uniqueid)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, call);
+      }
+    }
+
     await syncEndpointsFile();
+    await syncCDRLogs();
   } catch (err) {
     console.error('[PBX-Admin] Database initialization error:', err.message);
   }
@@ -269,7 +423,6 @@ class AsteriskAMI {
           buffer = '';
           commandSent = true;
 
-          // Pipeline command + Ping for instant completion detection
           const cmdMsg = `Action: Command\r\nCommand: ${command}\r\nActionID: run_cmd\r\n\r\nAction: Ping\r\nActionID: end_of_cmd\r\n\r\n`;
           socket.write(cmdMsg);
           return;
@@ -337,7 +490,6 @@ class AsteriskAMI {
     let currentEndpoint = null;
 
     for (const rawLine of lines) {
-      // Strip leading "Output: " from AMI
       const line = rawLine.replace(/^Output:\s*/i, '').trim();
       if (!line) continue;
 
@@ -345,7 +497,6 @@ class AsteriskAMI {
         continue;
       }
 
-      // Check Endpoint line
       if (line.startsWith('Endpoint:')) {
         const parts = line.substring(9).trim().split(/\s+/);
         const epRaw = parts[0] || '';
@@ -368,7 +519,6 @@ class AsteriskAMI {
         continue;
       }
 
-      // Check Contact line
       if (line.startsWith('Contact:')) {
         const parts = line.substring(8).trim().split(/\s+/);
         const aorAndUri = parts[0] || '';
@@ -498,6 +648,146 @@ app.get('/api/auth/me', (req, res) => {
 });
 
 // ------------------------------------------
+// Analytics & Statistics Dashboard API
+// ------------------------------------------
+app.get('/api/stats', requireAuth, async (req, res) => {
+  try {
+    // Sync any new CSV entries first
+    await syncCDRLogs();
+
+    const allCalls = await dbAll('SELECT * FROM cdr ORDER BY datetime(calldate) DESC');
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const weekStart = todayStart - 6 * 86400000;
+    const monthStart = todayStart - 29 * 86400000;
+
+    let todayTotal = 0, todayAns = 0, todayMissed = 0, todayBillsec = 0;
+    let weekTotal = 0, weekAns = 0, weekMissed = 0, weekBillsec = 0;
+    let monthTotal = 0, monthAns = 0, monthMissed = 0, monthBillsec = 0;
+
+    // Daily breakdown for chart (last 14 days)
+    const dayBuckets = {};
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(todayStart - i * 86400000);
+      const key = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+      dayBuckets[key] = { answered: 0, missed: 0, durationSec: 0 };
+    }
+
+    for (const call of allCalls) {
+      const callTime = new Date(call.calldate).getTime();
+      const isAns = String(call.disposition || '').toUpperCase() === 'ANSWERED';
+      const bill = call.billsec || 0;
+
+      // Check date key
+      const d = new Date(call.calldate);
+      const key = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+      if (dayBuckets[key]) {
+        if (isAns) dayBuckets[key].answered++;
+        else dayBuckets[key].missed++;
+        dayBuckets[key].durationSec += bill;
+      }
+
+      // Today
+      if (callTime >= todayStart) {
+        todayTotal++;
+        if (isAns) { todayAns++; todayBillsec += bill; }
+        else { todayMissed++; }
+      }
+
+      // Week (last 7 days)
+      if (callTime >= weekStart) {
+        weekTotal++;
+        if (isAns) { weekAns++; weekBillsec += bill; }
+        else { weekMissed++; }
+      }
+
+      // Month (last 30 days)
+      if (callTime >= monthStart) {
+        monthTotal++;
+        if (isAns) { monthAns++; monthBillsec += bill; }
+        else { monthMissed++; }
+      }
+    }
+
+    // Chart series data
+    const chartLabels = Object.keys(dayBuckets);
+    const chartAnswered = chartLabels.map(k => dayBuckets[k].answered);
+    const chartMissed = chartLabels.map(k => dayBuckets[k].missed);
+    const chartMinutes = chartLabels.map(k => Math.round(dayBuckets[k].durationSec / 60));
+
+    // Recent calls formatting
+    const recentCalls = allCalls.slice(0, 20).map(c => {
+      const isTg = String(c.dst).startsWith('tg') || String(c.dst) === '200' || String(c.src).startsWith('tg') || (c.dst && c.dst.length > 4);
+      return {
+        id: c.id,
+        calldate: c.calldate,
+        src: c.src,
+        dst: c.dst,
+        clid: c.clid ? c.clid.replace(/"/g, '') : c.src,
+        duration: c.duration,
+        billsec: c.billsec,
+        formattedDuration: formatDurationSeconds(c.billsec),
+        disposition: c.disposition || 'ANSWERED',
+        isTg: isTg
+      };
+    });
+
+    // Calculate Uptime
+    const uptimeSec = Math.floor((Date.now() - SERVER_START_TIME) / 1000);
+    const upDays = Math.floor(uptimeSec / 86400);
+    const upHours = Math.floor((uptimeSec % 86400) / 3600);
+    const upMins = Math.floor((uptimeSec % 3600) / 60);
+    const uptimeString = upDays > 0 ? `${upDays} дн. ${upHours} ч. ${upMins} мин.` : `${upHours} ч. ${upMins} мин.`;
+
+    res.json({
+      summary: {
+        today: {
+          total: todayTotal,
+          answered: todayAns,
+          missed: todayMissed,
+          billsec: todayBillsec,
+          formattedDuration: formatDurationSeconds(todayBillsec),
+          avgDuration: todayAns > 0 ? formatDurationSeconds(todayBillsec / todayAns) : '00:00'
+        },
+        week: {
+          total: weekTotal,
+          answered: weekAns,
+          missed: weekMissed,
+          billsec: weekBillsec,
+          formattedDuration: formatDurationSeconds(weekBillsec),
+          avgDuration: weekAns > 0 ? formatDurationSeconds(weekBillsec / weekAns) : '00:00'
+        },
+        month: {
+          total: monthTotal,
+          answered: monthAns,
+          missed: monthMissed,
+          billsec: monthBillsec,
+          formattedDuration: formatDurationSeconds(monthBillsec),
+          avgDuration: monthAns > 0 ? formatDurationSeconds(monthBillsec / monthAns) : '00:00'
+        }
+      },
+      chart: {
+        labels: chartLabels,
+        answered: chartAnswered,
+        missed: chartMissed,
+        durationMinutes: chartMinutes
+      },
+      recentCalls: recentCalls,
+      serverInfo: {
+        domain: DOMAIN,
+        sipHost: SIP_HOST,
+        sipPort: SIP_PORT,
+        uptime: uptimeString,
+        totalCalls: allCalls.length
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка получения аналитики: ' + err.message });
+  }
+});
+
+// ------------------------------------------
 // Subscribers CRUD Endpoints
 // ------------------------------------------
 app.get('/api/subscribers', requireAuth, async (req, res) => {
@@ -593,7 +883,6 @@ app.post('/api/subscribers', requireAuth, async (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, 0)
     `, [extStr, subName, subPassword, subContext, subQualify, subMaxContacts]);
 
-    // Sync to config/pjsip_endpoints.conf
     await syncEndpointsFile();
 
     // Trigger PJSIP reload via Asterisk AMI
@@ -658,10 +947,8 @@ app.put('/api/subscribers/:id', requireAuth, async (req, res) => {
       WHERE id = ?
     `, [targetExt, updatedName, updatedPassword, updatedQualify, updatedMaxContacts, sub.id]);
 
-    // Sync to config/pjsip_endpoints.conf
     await syncEndpointsFile();
 
-    // Trigger PJSIP reload via Asterisk AMI
     const reloadResult = await ami.reloadPJSIP();
 
     res.json({
@@ -697,10 +984,8 @@ app.delete('/api/subscribers/:id', requireAuth, async (req, res) => {
 
     await dbRun('DELETE FROM subscribers WHERE id = ?', [sub.id]);
 
-    // Sync to config/pjsip_endpoints.conf
     await syncEndpointsFile();
 
-    // Trigger PJSIP reload via Asterisk AMI
     const reloadResult = await ami.reloadPJSIP();
 
     res.json({

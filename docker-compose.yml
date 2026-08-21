@@ -11,6 +11,8 @@ services:
       - ./config/rtp.conf:/etc/asterisk/rtp.conf
       - ./config/manager.conf:/etc/asterisk/manager.conf
       - ./config/logger.conf:/etc/asterisk/logger.conf
+      - ./config/cdr.conf:/etc/asterisk/cdr.conf
+      - ./config/cdr_csv.conf:/etc/asterisk/cdr_csv.conf
       - /var/log/asterisk:/var/log/asterisk
     command: [ "asterisk", "-f", "-vvv" ]
 
@@ -27,11 +29,13 @@ services:
       - PORT=3000
       - DB_PATH=/app/data/subscribers.db
       - PJSIP_ENDPOINTS_PATH=/etc/asterisk/pjsip_endpoints.conf
+      - CDR_CSV_PATH=/var/log/asterisk/cdr-csv/Master.csv
       - ASTERISK_HOST=127.0.0.1
       - ASTERISK_AMI_PORT=5038
     volumes:
       - ./data:/app/data
       - ./config/pjsip_endpoints.conf:/etc/asterisk/pjsip_endpoints.conf
+      - /var/log/asterisk:/var/log/asterisk:ro
     depends_on:
       - asterisk
 
