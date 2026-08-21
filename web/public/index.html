@@ -1063,13 +1063,13 @@
 
           <div class="form-row">
             <div class="form-group">
-              <label for="tgId">Telegram User ID (Только цифры) *</label>
-              <input type="text" id="tgId" placeholder="18239401" pattern="^[0-9]{4,12}$" required>
-              <span class="form-hint">По этому ID Asterisk производит прямой вызов в tg2sip</span>
+              <label for="tgId">Telegram ID (User ID) *</label>
+              <input type="text" id="tgId" placeholder="8612405877" pattern="[0-9]+" required title="Только цифры (User ID)">
+              <span class="form-hint">Только цифры (User ID). По этому ID Asterisk производит прямой вызов в tg2sip</span>
             </div>
             <div class="form-group">
               <label for="tgUsername">Telegram Username (Опционально)</label>
-              <input type="text" id="tgUsername" placeholder="vladimir_dev">
+              <input type="text" id="tgUsername" placeholder="worldcam_support">
               <span class="form-hint">Отображается в интерфейсе как инфо</span>
             </div>
           </div>

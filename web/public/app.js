@@ -1301,9 +1301,10 @@
     tgShortExt.value = contact.short_ext;
     tgContactName.value = contact.name;
     tgUsername.value = contact.tg_username || '';
-    tgId.value = contact.tg_id || '';
+    tgId.value = contact.tg_id || contact.telegram_id || '';
 
     tgContactModal.classList.remove('hidden');
+    tgId.focus();
   };
 
   tgContactForm.addEventListener('submit', async (e) => {
@@ -1314,8 +1315,8 @@
     const tg_username = tgUsername.value.trim();
     const tg_id = tgId.value.trim();
 
-    if (!tg_id || !/^\d{4,12}$/.test(tg_id)) {
-      showToast('Telegram ID обязателен и должен состоять только из цифр', 'error');
+    if (!tg_id || !/^\d+$/.test(tg_id)) {
+      showToast('Telegram ID обязателен и должен состоять только из цифр (User ID)', 'error');
       return;
     }
 
@@ -1323,13 +1324,13 @@
       if (id) {
         await apiFetch(`/api/telegram/contacts/${id}`, {
           method: 'PUT',
-          body: JSON.stringify({ short_ext, name, tg_username, tg_id })
+          body: JSON.stringify({ short_ext, name, tg_username, tg_id, telegram_id: tg_id })
         });
         showToast('Контакт Telegram обновлен! Маршрутизация по ID применена.');
       } else {
         await apiFetch('/api/telegram/contacts', {
           method: 'POST',
-          body: JSON.stringify({ short_ext, name, tg_username, tg_id })
+          body: JSON.stringify({ short_ext, name, tg_username, tg_id, telegram_id: tg_id })
         });
         showToast(`Контакт ${short_ext} (ID: ${tg_id}) добавлен! Диалплан обновлен.`);
       }

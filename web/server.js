@@ -253,14 +253,14 @@ async function syncTelegramDialplanFile() {
 
     outputLines.push('; --- Telegram Speed Dial Contacts (201-299) ---');
     for (const c of contacts) {
-      const ext = String(c.short_ext).trim();
-      const tgId = String(c.tg_id || '').trim();
+      const ext = String(c.short_ext || '').trim();
+      const targetId = String(c.tg_id || c.telegram_id || '').trim();
       const usernameDisplay = c.tg_username ? `@${String(c.tg_username).replace(/^@/, '')}` : 'no username';
-      if (!ext || !tgId) continue;
+      if (!ext || !targetId) continue;
 
-      outputLines.push(`exten => ${ext},1,NoOp(Speed Dial to TG: ${c.name} (${usernameDisplay}, ID: ${tgId}))`);
+      outputLines.push(`exten => ${ext},1,NoOp(Speed Dial to TG: ${c.name} (${usernameDisplay}, ID: ${targetId}))`);
       outputLines.push(` same => n,Set(CALLERID(all)="Cisco Room" <\${CALLERID(num)}>)`);
-      outputLines.push(` same => n,Dial(PJSIP/${tgId}@tg2sip,60)`);
+      outputLines.push(` same => n,Dial(PJSIP/${targetId}@tg2sip,60)`);
       outputLines.push(` same => n,Hangup()`);
       outputLines.push('');
     }
@@ -268,13 +268,13 @@ async function syncTelegramDialplanFile() {
     if (rules.length > 0) {
       outputLines.push('; --- Follow Me Smart Forwarding Rules ---');
       for (const r of rules) {
-        const subExt = String(r.subscriber_ext).trim();
-        const tgId = String(r.tg_id || '').trim();
-        if (!subExt || !tgId) continue;
+        const subExt = String(r.subscriber_ext || '').trim();
+        const targetId = String(r.tg_id || r.telegram_id || '').trim();
+        if (!subExt || !targetId) continue;
 
-        outputLines.push(`exten => _${subExt}-tg,1,NoOp(Follow Me Forwarding ${subExt} -> TG ID ${tgId})`);
+        outputLines.push(`exten => _${subExt}-tg,1,NoOp(Follow Me Forwarding ${subExt} -> TG ID ${targetId})`);
         outputLines.push(` same => n,Set(CALLERID(all)="Cisco Room" <\${CALLERID(num)}>)`);
-        outputLines.push(` same => n,Dial(PJSIP/${tgId}@tg2sip,60)`);
+        outputLines.push(` same => n,Dial(PJSIP/${targetId}@tg2sip,60)`);
         outputLines.push(` same => n,Hangup()`);
         outputLines.push('');
       }
@@ -1447,8 +1447,8 @@ app.post('/api/telegram/contacts', requireAuth, async (req, res) => {
     if (!nameStr) {
       return res.status(400).json({ error: 'Укажите имя контакта' });
     }
-    if (!idVal || !/^\d{4,12}$/.test(idVal)) {
-      return res.status(400).json({ error: 'Telegram ID обязателен и должен состоять только из цифр (например, 18239401)' });
+    if (!idVal || !/^\d+$/.test(idVal)) {
+      return res.status(400).json({ error: 'Telegram ID обязателен и должен состоять только из цифр (например, 8612405877)' });
     }
 
     const existing = await dbGet('SELECT id FROM tg_contacts WHERE short_ext = ?', [extStr]);
@@ -1486,8 +1486,8 @@ app.put('/api/telegram/contacts/:id', requireAuth, async (req, res) => {
     const idVal = (tg_id !== undefined || telegram_id !== undefined) ? String(tg_id || telegram_id || '').trim() : contact.tg_id;
     const activeVal = is_active !== undefined ? (is_active ? 1 : 0) : contact.is_active;
 
-    if (!idVal || !/^\d{4,12}$/.test(idVal)) {
-      return res.status(400).json({ error: 'Telegram ID обязателен и должен состоять только из цифр (например, 18239401)' });
+    if (!idVal || !/^\d+$/.test(idVal)) {
+      return res.status(400).json({ error: 'Telegram ID обязателен и должен состоять только из цифр (например, 8612405877)' });
     }
 
     await dbRun(`
