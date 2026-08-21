@@ -31,13 +31,7 @@ const SIP_HOST = process.env.SIP_HOST || '2.26.124.211';
 const defaultDbPath = path.resolve(__dirname, '../data/subscribers.db');
 const DB_PATH = process.env.DB_PATH || (fs.existsSync('/app/data') ? '/app/data/subscribers.db' : defaultDbPath);
 
-const candidateEndpointsPaths = [
-  process.env.PJSIP_ENDPOINTS_PATH,
-  '/etc/asterisk/pjsip_endpoints.conf',
-  path.resolve(__dirname, '../config/pjsip_endpoints.conf'),
-  path.resolve(__dirname, 'config/pjsip_endpoints.conf')
-];
-const PJSIP_ENDPOINTS_PATH = candidateEndpointsPaths.find(p => p && fs.existsSync(p)) || path.resolve(__dirname, '../config/pjsip_endpoints.conf');
+const PJSIP_ENDPOINTS_PATH = process.env.PJSIP_ENDPOINTS_PATH || '/etc/asterisk/pjsip_endpoints.conf';
 
 console.log(`[PBX-Admin] SQLite Database Path: ${DB_PATH}`);
 console.log(`[PBX-Admin] Dynamic PJSIP Endpoints Path: ${PJSIP_ENDPOINTS_PATH}`);
@@ -162,13 +156,17 @@ rtp_timeout_hold=60
     console.log(`[PBX-Admin] Successfully synchronized ${rows.length} endpoints to ${PJSIP_ENDPOINTS_PATH}`);
     return true;
   } catch (err) {
-    console.error('[PBX-Admin] Failed to sync endpoints file:', err);
-    throw err;
+    console.error('[PBX-Admin] Failed to sync endpoints file:', err.message);
+    return false;
   }
 }
 
 // Initial sync on startup
-syncEndpointsFile();
+try {
+  syncEndpointsFile();
+} catch (err) {
+  console.error('[PBX-Admin] Startup sync error:', err.message);
+}
 
 // ==========================================
 // Asterisk AMI Client
